@@ -209,7 +209,7 @@
           <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; margin-top:10px; align-items:end;">
             <label style="font-size:12px;">
               Your Store Gmail Address
-              <input id="poCfgSenderEmail" name="store_sender_email" type="email" autocomplete="off" value="SmartInventory1234@gmail.com" placeholder="SmartInventory1234@gmail.com">
+              <input id="poCfgSenderEmail" name="store_sender_email" type="email" list="savedGmailsList" autocomplete="off" value="SmartInventory1234@gmail.com" placeholder="SmartInventory1234@gmail.com">
             </label>
             <label style="font-size:12px;">
               16-Character Google App Password
@@ -225,7 +225,12 @@
         <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-bottom:14px;">
           <label>
             Supplier Email Address *
-            <input id="poSupplierEmail" name="po_supplier_email" type="email" autocomplete="off" placeholder="e.g. supplier@gmail.com" maxlength="120">
+            <div style="display:flex; gap:6px; align-items:center;">
+              <input id="poSupplierEmail" name="po_supplier_email" type="email" list="savedGmailsList" autocomplete="off" placeholder="e.g. supplier@gmail.com" maxlength="120" style="flex:1;">
+              <button id="poSaveGmailBtn" type="button" class="secondary-button" style="margin:6px 0 0; padding:10px 10px; font-size:12px; white-space:nowrap;" title="Save this Gmail for quick reuse">＋ Save</button>
+            </div>
+            <datalist id="savedGmailsList"></datalist>
+            <div id="savedGmailsChips" class="saved-gmail-chips"></div>
           </label>
           <label>
             Supplier / Shop Name
@@ -410,6 +415,8 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="js/config.js"></script>
   <script src="js/supabase.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/offline-backup.js"></script>
   <script src="js/notifications.js"></script>
   <script src="js/bulk-import.js"></script>
   <script src="js/bill-import.js"></script>

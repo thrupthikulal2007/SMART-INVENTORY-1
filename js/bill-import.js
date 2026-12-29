@@ -369,36 +369,122 @@
   }
 
   // ── 6. PDF and OCR Extractors ───────────────────────────────
-  async function extractTextFromPdf(file) {
-    const arrayBuffer = await file.arrayBuffer();
+  function withTimeout(promise, ms, label) {
+    return Promise.race([
+      promise,
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s.`)), ms)
+      )
+    ]);
+  }
 
-    // Check if pdfjsLib is available
-    if (!window.pdfjsLib) {
-      throw new Error("PDF processing engine is still loading. Please check your internet connection and try again.");
+  function reconstructPdfPageLines(contentItems) {
+    const rows = [];
+    for (const item of contentItems || []) {
+      const str = String(item?.str || "").trim();
+      if (!str) continue;
+      const y = Array.isArray(item.transform) ? Math.round(item.transform[5] / 4) * 4 : 0;
+      const x = Array.isArray(item.transform) ? item.transform[4] : 0;
+      let row = rows.find((r) => Math.abs(r.y - y) <= 4);
+      if (!row) {
+        row = { y, parts: [] };
+        rows.push(row);
+      }
+      row.parts.push({ x, str });
     }
+    rows.sort((a, b) => b.y - a.y);
+    return rows
+      .map((r) =>
+        r.parts
+          .sort((a, b) => a.x - b.x)
+          .map((p) => p.str)
+          .join(" ")
+      )
+      .join("\n");
+  }
 
-    const loadingTask = window.pdfjsLib.getDocument({ data: arrayBuffer });
-    const pdf = await loadingTask.promise;
-    let fullText = "";
+  async function openPdfDocument(uint8Data, progressEl, percentEl, statusEl) {
+    const baseOpts = {
+      data: uint8Data,
+      isEvalSupported: false
+    };
+
+    const loadWithOpts = async (opts, timeoutMs) => {
+      const task = window.pdfjsLib.getDocument(opts);
+      task.onProgress = (p) => {
+        if (p && p.total > 0) {
+          const pct = Math.min(45, 10 + Math.round((p.loaded / p.total) * 35));
+          if (progressEl) progressEl.style.width = `${pct}%`;
+          if (percentEl) percentEl.textContent = `${pct}%`;
+        }
+      };
+      return withTimeout(task.promise, timeoutMs, "PDF loading");
+    };
+
+    try {
+      return await loadWithOpts(baseOpts, 12000);
+    } catch (firstErr) {
+      console.warn("PDF worker load failed or timed out, retrying without worker:", firstErr.message);
+      if (statusEl) statusEl.textContent = "Worker slow — retrying PDF in fast mode…";
+      if (progressEl) progressEl.style.width = "25%";
+      if (percentEl) percentEl.textContent = "25%";
+      // Clone buffer because pdf.js may detach the first ArrayBuffer on worker transfer
+      return await loadWithOpts({ ...baseOpts, data: uint8Data.slice(), disableWorker: true }, 20000);
+    }
+  }
+
+  async function extractTextFromPdf(file) {
+    if (!window.pdfjsLib) {
+      throw new Error("PDF processing library did not load. Check your internet connection and reload the page.");
+    }
 
     const progressEl = document.getElementById("ocrProgressBar");
     const percentEl = document.getElementById("ocrPercentText");
+    const statusEl = document.getElementById("ocrStatusText");
 
-    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+    if (statusEl) statusEl.textContent = `Reading ${file.name}…`;
+    if (progressEl) progressEl.style.width = "15%";
+    if (percentEl) percentEl.textContent = "15%";
+
+    const arrayBuffer = await file.arrayBuffer();
+    const uint8Data = new Uint8Array(arrayBuffer);
+
+    const pdf = await openPdfDocument(uint8Data, progressEl, percentEl, statusEl);
+    let fullText = "";
+
+    const totalPages = Math.min(pdf.numPages, 25);
+    for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+      if (statusEl) statusEl.textContent = `Extracting page ${pageNum} of ${totalPages}…`;
       const page = await pdf.getPage(pageNum);
       const content = await page.getTextContent();
-      const pageStrings = content.items.map((item) => item.str);
-      fullText += pageStrings.join(" ") + "\n";
+      const pageText = reconstructPdfPageLines(content.items);
+      if (pageText.trim()) {
+        fullText += pageText + "\n";
+      }
 
-      const pct = Math.round((pageNum / pdf.numPages) * 100);
+      const pct = 45 + Math.round((pageNum / totalPages) * 45);
       if (progressEl) progressEl.style.width = `${pct}%`;
       if (percentEl) percentEl.textContent = `${pct}%`;
     }
 
+    // Scanned image-only PDF fallback (no embedded text on page 1)
+    if (!fullText.trim() && window.Tesseract && pdf.numPages >= 1) {
+      if (statusEl) statusEl.textContent = "Scanned PDF detected — running fast OCR on page 1…";
+      const page = await pdf.getPage(1);
+      const viewport = page.getViewport({ scale: 1.5 });
+      const canvas = document.createElement("canvas");
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+      fullText = await extractTextFromImage(canvas);
+    }
+
+    if (progressEl) progressEl.style.width = "95%";
+    if (percentEl) percentEl.textContent = "95%";
     return fullText;
   }
 
-  async function extractTextFromImage(file) {
+  async function extractTextFromImage(fileOrCanvas) {
     if (!window.Tesseract) {
       throw new Error("OCR Scanner library is still loading. Please try again in a moment.");
     }
@@ -407,20 +493,32 @@
     const percentEl = document.getElementById("ocrPercentText");
     const statusEl = document.getElementById("ocrStatusText");
 
-    const worker = await window.Tesseract.createWorker("eng");
-    const ret = await worker.recognize(file, {}, {
-      logger: (m) => {
-        if (m.status === "recognizing text" && m.progress) {
-          const pct = Math.round(m.progress * 100);
-          if (progressEl) progressEl.style.width = `${pct}%`;
-          if (percentEl) percentEl.textContent = `${pct}%`;
-          if (statusEl) statusEl.textContent = `Scanning bill with OCR (${pct}%)…`;
-        }
+    const logger = (m) => {
+      if (!m) return;
+      if (m.status === "loading tesseract core" || m.status === "initializing tesseract" || m.status === "loading language traineddata") {
+        const pct = Math.max(15, Math.min(40, Math.round((m.progress || 0.2) * 40)));
+        if (progressEl) progressEl.style.width = `${pct}%`;
+        if (percentEl) percentEl.textContent = `${pct}%`;
+        if (statusEl) statusEl.textContent = `Preparing OCR engine (${pct}%)…`;
+      } else if (m.status === "recognizing text") {
+        const pct = 40 + Math.round((m.progress || 0) * 55);
+        if (progressEl) progressEl.style.width = `${pct}%`;
+        if (percentEl) percentEl.textContent = `${pct}%`;
+        if (statusEl) statusEl.textContent = `Scanning bill with OCR (${pct}%)…`;
       }
-    });
+    };
 
-    await worker.terminate();
-    return ret.data.text;
+    const worker = await withTimeout(
+      window.Tesseract.createWorker("eng", 1, { logger }),
+      25000,
+      "OCR engine startup"
+    );
+    try {
+      const ret = await withTimeout(worker.recognize(fileOrCanvas), 60000, "Bill OCR scan");
+      return ret.data.text || "";
+    } finally {
+      await worker.terminate().catch(() => {});
+    }
   }
 
   // ── 7. Render Parsed Items Review Table ─────────────────────
@@ -512,12 +610,14 @@
     try {
       let extractedText = "";
 
-      if (file.type === "application/pdf" || file.name.endsWith(".pdf")) {
+      if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
         extractedText = await extractTextFromPdf(file);
       } else {
         extractedText = await extractTextFromImage(file);
       }
 
+      if (progressFill) progressFill.style.width = "100%";
+      if (percentText) percentText.textContent = "100%";
       if (statusText) statusText.textContent = "Parsing line items…";
 
       invoiceParsedItems = parseInvoiceText(extractedText);
@@ -696,6 +796,7 @@
       fileInp.addEventListener("change", (e) => {
         if (e.target.files.length) {
           processBillFile(e.target.files[0]);
+          e.target.value = "";
         }
       });
     }

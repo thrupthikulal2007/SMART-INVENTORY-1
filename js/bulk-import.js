@@ -487,18 +487,26 @@
       const user = window.currentUser;
       if (!user) throw new Error("Please log in first.");
 
-      const insertRows = validRows.map((item) => ({
-        user_id: user.id,
-        name: String(item.name).trim(),
-        category: validCategories.includes(item.category) ? item.category : guessCategory(item.name),
-        unit: validUnits.includes(item.unit) ? item.unit : "piece",
-        quantity: Math.max(0, Math.round(Number(item.quantity || 0))),
-        purchase_price: Math.max(0, Number(item.purchase_price || 0)),
-        selling_price: Math.max(0, Number(item.selling_price || 0)),
-        low_stock_threshold: Math.max(0, Math.round(Number(item.low_stock_threshold || 5))),
-        sku: item.sku ? String(item.sku).trim() : null,
-        expiry_date: item.expiry_date ? String(item.expiry_date).trim() : null
-      }));
+      const insertRows = validRows.map((item) => {
+        const cleanName = String(item.name).trim();
+        const allowed = typeof window.getAllowedUnits === "function" ? window.getAllowedUnits(cleanName) : null;
+        const chosen = validUnits.includes(item.unit) ? item.unit : "piece";
+        const finalUnit = allowed && allowed.length
+          ? (allowed.includes(chosen) ? chosen : allowed[0])
+          : chosen;
+        return {
+          user_id: user.id,
+          name: cleanName,
+          category: validCategories.includes(item.category) ? item.category : guessCategory(cleanName),
+          unit: finalUnit,
+          quantity: Math.max(0, Math.round(Number(item.quantity || 0))),
+          purchase_price: Math.max(0, Number(item.purchase_price || 0)),
+          selling_price: Math.max(0, Number(item.selling_price || 0)),
+          low_stock_threshold: Math.max(0, Math.round(Number(item.low_stock_threshold || 5))),
+          sku: item.sku ? String(item.sku).trim() : null,
+          expiry_date: item.expiry_date ? String(item.expiry_date).trim() : null
+        };
+      });
 
       // Batch insert in chunks of 50 to avoid payload limits
       const chunkSize = 50;
@@ -645,6 +653,15 @@
 
         if (inp.classList.contains("bulk-field-name")) {
           bulkItems[idx].name = inp.value;
+          // Auto-select default unit only if the current unit isn't allowed for this product
+          if (typeof window.getAllowedUnits === "function") {
+            const allowed = window.getAllowedUnits(inp.value);
+            if (allowed && allowed.length && !allowed.includes(bulkItems[idx].unit)) {
+              bulkItems[idx].unit = allowed[0];
+              const unitSel = tbody.querySelector(`.bulk-field-unit[data-idx="${idx}"]`);
+              if (unitSel) unitSel.value = allowed[0];
+            }
+          }
           // Auto-guess category if still Groceries
           if (bulkItems[idx].category === "Groceries") {
             const guess = guessCategory(inp.value);
@@ -695,7 +712,17 @@
         if (sel.classList.contains("bulk-field-cat")) {
           bulkItems[idx].category = sel.value;
         } else if (sel.classList.contains("bulk-field-unit")) {
-          bulkItems[idx].unit = sel.value;
+          const itemName = bulkItems[idx].name || "";
+          const check = typeof window.validateProductUnit === "function"
+            ? window.validateProductUnit(itemName, sel.value)
+            : { valid: true };
+          if (!check.valid) {
+            sel.value = check.standardUnit;
+            bulkItems[idx].unit = check.standardUnit;
+            alert(check.message);
+          } else {
+            bulkItems[idx].unit = sel.value;
+          }
         }
       });
 

@@ -130,7 +130,7 @@
 
           <label>
             <span data-i18n="label_unit">Unit *</span>
-            <select name="unit" required>
+            <select name="unit" id="productUnitSelect" required>
               <option value="" data-i18n="opt_select_unit">Select unit</option>
               <option value="kg">kg</option>
               <option value="g">g</option>
@@ -141,6 +141,7 @@
               <option value="box">box</option>
               <option value="bottle">bottle</option>
             </select>
+            <small id="standardUnitHint" class="unit-hint" style="display:none;"></small>
           </label>
 
           <label>
@@ -178,9 +179,10 @@
             <input name="expiry_date" type="date">
           </label>
 
-          <div class="form-actions" style="display:flex; gap:10px; align-items:flex-end; grid-column: 1 / -1;">
+          <div class="form-actions" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; grid-column: 1 / -1;">
             <button id="saveProductButton" type="submit" data-i18n="btn_save_product">Save product</button>
             <button id="cancelEditButton" type="button" class="secondary-button" style="display:none; margin-top:0;" data-i18n="btn_cancel_edit">Cancel edit</button>
+            <span id="formMessage" class="form-inline-message" role="status" aria-live="polite"></span>
           </div>
         </form>
         <p class="hint" data-i18n="hint_batch_support" style="margin-top:14px;">For this initial version, each product has one expiry date. Batch-level expiry tracking will be added separately.</p>
@@ -500,7 +502,10 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="js/config.js"></script>
   <script src="js/supabase.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/offline-backup.js"></script>
   <script src="js/notifications.js"></script>
+  <script src="js/standard-units.js"></script>
   <script src="js/bulk-import.js"></script>
   <script src="js/bill-import.js"></script>
   <script src="js/inventory.js"></script>

@@ -186,20 +186,56 @@
 
     <!-- Top selling products -->
     <section class="panel" style="margin-top:20px;">
-      <h2>&#x1F3C6; Top Selling Products <span style="font-weight:400;font-size:14px;color:var(--muted);">(All Time)</span></h2>
+      <h2 data-i18n-global="top_selling_heading">&#x1F3C6; Top Selling Products <span style="font-weight:400;font-size:14px;color:var(--muted);">(All Time)</span></h2>
       <div style="overflow-x:auto;">
         <table class="pos-cart-table" style="width:100%;border-collapse:collapse;margin-top:10px;">
           <thead>
             <tr>
               <th>#</th>
               <th>Product</th>
+              <th>Brand</th>
               <th>Qty Sold</th>
               <th>Revenue</th>
-              <th>Profit</th>
+              <th>Profit / Loss</th>
             </tr>
           </thead>
           <tbody id="topProductsBody">
-            <tr><td colspan="5" style="text-align:center;padding:20px;">Loading&#x2026;</td></tr>
+            <tr><td colspan="6" style="text-align:center;padding:20px;">Loading&#x2026;</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Low selling products & loss analysis -->
+    <section class="panel" style="margin-top:20px; border-top:4px solid #dc2626;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+        <div>
+          <h2 style="margin:0;" data-i18n-global="low_selling_heading">📉 Low Selling Items &amp; Loss Analysis</h2>
+          <small style="color:var(--muted);">Slow-moving and unsold products (by brand), showing realized loss, expired loss, and stock value tied up</small>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap; font-size:13px;">
+          <span class="pay-pill"><span>Low/Unsold Items</span><strong id="lowSellingCount">0</strong></span>
+          <span class="pay-pill"><span>Realized Loss</span><strong id="lowSellingRealizedLoss" class="accent-danger">&#8377;0.00</strong></span>
+          <span class="pay-pill"><span>Expired Loss</span><strong id="lowSellingExpiredLoss" class="accent-danger">&#8377;0.00</strong></span>
+          <span class="pay-pill"><span>Tied-up Stock Value</span><strong id="lowSellingStockValue" style="color:#d97706;">&#8377;0.00</strong></span>
+        </div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table class="pos-cart-table" style="width:100%;border-collapse:collapse;margin-top:12px;">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Product</th>
+              <th>Brand</th>
+              <th>Stock Left</th>
+              <th>Qty Sold</th>
+              <th>Revenue</th>
+              <th>Profit / Loss</th>
+              <th>Tied-up / Expired Loss</th>
+            </tr>
+          </thead>
+          <tbody id="lowSellingProductsBody">
+            <tr><td colspan="8" style="text-align:center;padding:20px;">Loading&#x2026;</td></tr>
           </tbody>
         </table>
       </div>
@@ -375,6 +411,8 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="js/config.js"></script>
   <script src="js/supabase.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/offline-backup.js"></script>
   <script src="js/notifications.js"></script>
   <script src="js/bill-import.js"></script>
   <script src="js/sales.js"></script>

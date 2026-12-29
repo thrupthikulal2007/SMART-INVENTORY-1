@@ -1,13 +1,95 @@
 // ============================================================
-//  StoreWise – Service Worker (Desktop & Background Notifications)
+//  StoreWise – Service Worker (Offline App Shell + Notifications)
 // ============================================================
 
+const CACHE_NAME = "storewise-offline-v1";
+const APP_SHELL = [
+  "/",
+  "/index.html",
+  "/inventory.html",
+  "/reorder.html",
+  "/sales.html",
+  "/login.html",
+  "/manifest.json",
+  "/assets/icon.svg",
+  "/css/style.css",
+  "/js/config.js",
+  "/js/supabase.js",
+  "/js/i18n.js",
+  "/js/offline-backup.js",
+  "/js/notifications.js",
+  "/js/standard-units.js",
+  "/js/dashboard.js",
+  "/js/inventory.js",
+  "/js/reorder.js",
+  "/js/sales.js",
+  "/js/pos.js",
+  "/js/bulk-import.js",
+  "/js/bill-import.js"
+];
+
 self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) =>
+      // Cache each file individually so one missing asset doesn't fail install
+      Promise.allSettled(APP_SHELL.map((url) => cache.add(url)))
+    )
+  );
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(
+        keys
+          .filter((key) => key !== CACHE_NAME)
+          .map((key) => caches.delete(key))
+      )
+    ).then(() => self.clients.claim())
+  );
+});
+
+// Network-first with offline cache fallback for local pages & assets
+self.addEventListener("fetch", (event) => {
+  const req = event.request;
+  if (req.method !== "GET") return;
+
+  let url;
+  try {
+    url = new URL(req.url);
+  } catch {
+    return;
+  }
+
+  // Only cache same-origin app shell files; skip API endpoints & cross-origin requests
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/api/")) return;
+
+  event.respondWith(
+    fetch(req)
+      .then((res) => {
+        if (res && res.status === 200 && res.type === "basic") {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(async () => {
+        // Match exact URL (ignoring query strings like ?filter=low_stock)
+        const cached =
+          (await caches.match(req, { ignoreSearch: true })) ||
+          (await caches.match(url.pathname, { ignoreSearch: true }));
+        if (cached) return cached;
+        if (req.mode === "navigate") {
+          return caches.match("/index.html");
+        }
+        return new Response("Offline — resource not cached yet.", {
+          status: 503,
+          headers: { "Content-Type": "text/plain" }
+        });
+      })
+  );
 });
 
 // Listen for notification requests from any open tab

@@ -40,6 +40,75 @@
   const LOCAL_RECEIVED_KEY = "storewise_received_po_ids_v1";
   const LOCAL_CANCELLED_KEY = "storewise_cancelled_po_ids_v1";
   const LOCAL_HIDDEN_KEY = "storewise_hidden_po_ids_v1";
+  const SAVED_GMAILS_KEY = "storewise_saved_gmails_v1";
+  const SENDER_GMAIL_KEY = "storewise_sender_gmail_v1";
+
+  function loadSavedGmails() {
+    const list = loadJsonStorage(SAVED_GMAILS_KEY, []);
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((g) => g && g.email)
+      .sort((a, b) => (b.count || 0) - (a.count || 0) || (b.lastUsed || 0) - (a.lastUsed || 0));
+  }
+
+  function rememberGmail(email, label = "") {
+    const clean = String(email || "").trim().toLowerCase();
+    if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return;
+
+    const list = loadSavedGmails();
+    const existing = list.find((g) => g.email.toLowerCase() === clean);
+    if (existing) {
+      existing.count = (existing.count || 0) + 1;
+      existing.lastUsed = Date.now();
+      if (label && !existing.label) existing.label = label.trim();
+      else if (label) existing.label = label.trim();
+    } else {
+      list.unshift({
+        email: clean,
+        label: String(label || "").trim(),
+        count: 1,
+        lastUsed: Date.now()
+      });
+    }
+    saveJsonStorage(SAVED_GMAILS_KEY, list.slice(0, 20));
+    renderSavedGmails();
+  }
+
+  function removeSavedGmail(email) {
+    const clean = String(email || "").trim().toLowerCase();
+    const next = loadSavedGmails().filter((g) => g.email.toLowerCase() !== clean);
+    saveJsonStorage(SAVED_GMAILS_KEY, next);
+    renderSavedGmails();
+  }
+
+  function renderSavedGmails() {
+    const list = loadSavedGmails();
+    const datalist = document.getElementById("savedGmailsList");
+    if (datalist) {
+      datalist.innerHTML = list
+        .map((g) => `<option value="${escHtml(g.email)}">${escHtml(g.label || g.email)}</option>`)
+        .join("");
+    }
+
+    const chipsWrap = document.getElementById("savedGmailsChips");
+    if (!chipsWrap) return;
+
+    if (!list.length) {
+      chipsWrap.innerHTML = "";
+      return;
+    }
+
+    chipsWrap.innerHTML = list
+      .slice(0, 8)
+      .map(
+        (g) => `
+        <span class="saved-gmail-chip" data-email="${escHtml(g.email)}" data-label="${escHtml(g.label || "")}" title="Click to use ${escHtml(g.email)} (used ${g.count || 1}x)">
+          <span class="saved-gmail-chip-text">${escHtml(g.label ? `${g.label} (${g.email})` : g.email)}</span>
+          <button type="button" class="saved-gmail-chip-del" data-del-email="${escHtml(g.email)}" title="Remove saved Gmail">&times;</button>
+        </span>`
+      )
+      .join("");
+  }
 
   function loadJsonStorage(key, fallback) {
     try {
@@ -105,18 +174,46 @@
     }
   }
 
-  // ── Load Data from Supabase ─────────────────────────────────
+  // ── Load Data from Supabase (with offline backup fallback) ──
   async function loadReorderData() {
     try {
-      // 1. Fetch products
-      const { data: prods, error: pErr } = await client()
-        .from("products")
-        .select("*")
-        .is("archived_at", null)
-        .order("name", { ascending: true });
+      if (!navigator.onLine && window.StoreWiseBackup) {
+        const snap = window.StoreWiseBackup.loadSnapshot();
+        if (snap && Array.isArray(snap.products)) {
+          allProducts = snap.products.filter((p) => !p.archived_at);
+          window.allProducts = allProducts;
+          stockMovements = snap.stock_movements || [];
+          allProducts.forEach((p) => {
+            if (Number(p.quantity || 0) <= Number(p.low_stock_threshold || 0)) {
+              selectedProductIds.add(p.id);
+            }
+          });
+          renderSummaryStats();
+          renderReorderTable();
+          await loadRecentOrders();
+          return;
+        }
+      }
 
-      if (pErr) throw pErr;
-      allProducts = prods || [];
+      // 1. Fetch products (paginated past 1000 rows)
+      let prods = [];
+      let from = 0;
+      const pageSize = 1000;
+      while (true) {
+        const { data: batch, error: pErr } = await client()
+          .from("products")
+          .select("*")
+          .is("archived_at", null)
+          .order("name", { ascending: true })
+          .range(from, from + pageSize - 1);
+
+        if (pErr) throw pErr;
+        const rows = batch || [];
+        prods = prods.concat(rows);
+        if (rows.length < pageSize) break;
+        from += pageSize;
+      }
+      allProducts = prods;
       window.allProducts = allProducts;
 
       // 2. Fetch stock movements for order history
@@ -128,6 +225,13 @@
         stockMovements = moves || [];
       } catch (e) {
         stockMovements = [];
+      }
+
+      if (window.StoreWiseBackup) {
+        window.StoreWiseBackup.saveSnapshot({
+          products: allProducts,
+          stock_movements: stockMovements
+        });
       }
 
       // Initialize selection: default select all low/out-of-stock items
@@ -143,6 +247,21 @@
       renderReorderTable();
       await loadRecentOrders();
     } catch (err) {
+      const snap = window.StoreWiseBackup?.loadSnapshot();
+      if (snap && Array.isArray(snap.products) && snap.products.length) {
+        allProducts = snap.products.filter((p) => !p.archived_at);
+        window.allProducts = allProducts;
+        stockMovements = snap.stock_movements || [];
+        allProducts.forEach((p) => {
+          if (Number(p.quantity || 0) <= Number(p.low_stock_threshold || 0)) {
+            selectedProductIds.add(p.id);
+          }
+        });
+        renderSummaryStats();
+        renderReorderTable();
+        await loadRecentOrders();
+        return;
+      }
       console.error("Failed to load reorder data:", err);
       const tbody = document.getElementById("reorderTableBody");
       if (tbody) {
@@ -313,14 +432,14 @@
               <input type="checkbox" class="row-select-checkbox" data-pid="${p.id}" ${isChecked ? "checked" : ""}>
             </td>
             <td>
-              <strong>${escHtml(p.name)}</strong>
+              <strong>${escHtml(window.StoreWiseI18n?.localizeProductName ? window.StoreWiseI18n.localizeProductName(p.name) : p.name)}</strong>
               ${p.brand ? `<br><small style="color:var(--muted);">${escHtml(p.brand)}</small>` : ""}
               ${p.sku ? `<small style="color:var(--muted);"> • SKU: ${escHtml(p.sku)}</small>` : ""}
             </td>
-            <td>${escHtml(p.category)}</td>
+            <td>${escHtml(window.StoreWiseI18n?.localizeCategory ? window.StoreWiseI18n.localizeCategory(p.category) : p.category)}</td>
             <td>
               <span class="status ${isOut ? "status-danger" : isLow ? "status-warning" : "status-success"}" style="font-size:12px; font-weight:700;">
-                ${qty} ${escHtml(p.unit)}
+                ${qty} ${escHtml(window.StoreWiseI18n?.localizeUnit ? window.StoreWiseI18n.localizeUnit(p.unit) : p.unit)}
               </span>
             </td>
             <td>${thr} ${escHtml(p.unit)}</td>
@@ -466,7 +585,16 @@
     try {
       const data = await fetchOrderApiJson("/api/orders/email-status");
       senderEmailStatus = { ...data, serverReachable: true };
-      if (emailInp && data.senderEmail) emailInp.value = data.senderEmail;
+      const savedSender = localStorage.getItem(SENDER_GMAIL_KEY) || "";
+      if (emailInp) {
+        if (data.senderEmail) {
+          emailInp.value = data.senderEmail;
+          localStorage.setItem(SENDER_GMAIL_KEY, data.senderEmail);
+          rememberGmail(data.senderEmail, "Store Sender");
+        } else if (savedSender) {
+          emailInp.value = savedSender;
+        }
+      }
       if (sumEl) {
         sumEl.textContent = data.configured
           ? `✅ Auto-Email Ready (${data.senderEmail}) — Click to change`
@@ -475,6 +603,8 @@
       if (msgEl) msgEl.textContent = "";
     } catch {
       senderEmailStatus = { configured: false, senderEmail: "", serverReachable: false };
+      const savedSender = localStorage.getItem(SENDER_GMAIL_KEY) || "";
+      if (emailInp && savedSender) emailInp.value = savedSender;
       if (sumEl) {
         sumEl.textContent = "⚙️ Store Sender Gmail (Optional 1-Time Setup)";
       }
@@ -502,6 +632,10 @@
       });
 
       senderEmailStatus = data;
+      if (data.senderEmail) {
+        localStorage.setItem(SENDER_GMAIL_KEY, data.senderEmail);
+        rememberGmail(data.senderEmail, "Store Sender");
+      }
       const sumEl = document.getElementById("poSenderSetupSummary");
       if (sumEl) sumEl.textContent = `✅ Auto-Email Ready (${data.senderEmail}) — Click to change`;
       if (msgEl) {
@@ -615,6 +749,7 @@
     }
 
     renderModalItemsPreview();
+    renderSavedGmails();
     const modal = document.getElementById("placeOrderModal");
     if (modal) modal.style.display = "flex";
     await loadSenderEmailStatus();
@@ -667,6 +802,7 @@
     }
 
     renderModalItemsPreview();
+    renderSavedGmails();
     const modal = document.getElementById("placeOrderModal");
     if (modal) modal.style.display = "flex";
     await loadSenderEmailStatus();
@@ -705,6 +841,9 @@
       document.getElementById("poSupplierEmail")?.focus();
       return;
     }
+
+    // Store frequently used Gmail automatically
+    rememberGmail(supplierEmail, supplierName);
 
     showErr("");
     if (btn) {
@@ -1171,20 +1310,27 @@
       return;
     }
 
-    let { data, error } = await client().auth.getUser();
-    if (error || !data?.user) {
-      const { data: sData } = await client().auth.getSession();
-      if (sData?.session?.user) {
-        data = { user: sData.session.user };
-        error = null;
+    let user = null;
+    if (window.StoreWiseBackup && typeof window.StoreWiseBackup.resolveUser === "function") {
+      const resolved = await window.StoreWiseBackup.resolveUser(client());
+      user = resolved.user;
+    } else {
+      let { data, error } = await client().auth.getUser();
+      if (error || !data?.user) {
+        const { data: sData } = await client().auth.getSession();
+        if (sData?.session?.user) {
+          data = { user: sData.session.user };
+          error = null;
+        }
       }
+      if (!error && data?.user) user = data.user;
     }
-    if (error || !data?.user) {
+    if (!user) {
       window.location.replace("login.html");
       return;
     }
 
-    currentUser = data.user;
+    currentUser = user;
     window.currentUser = currentUser;
 
     const profileName =
@@ -1362,6 +1508,34 @@
     document.getElementById("poSupplierName")?.addEventListener("input", refreshPlaceOrderPreview);
     document.getElementById("poNotes")?.addEventListener("input", refreshPlaceOrderPreview);
     document.getElementById("poSaveSenderCfgBtn")?.addEventListener("click", saveSenderEmailConfig);
+    document.getElementById("poSaveGmailBtn")?.addEventListener("click", () => {
+      const emailVal = document.getElementById("poSupplierEmail")?.value.trim() || "";
+      const nameVal = document.getElementById("poSupplierName")?.value.trim() || "";
+      if (!emailVal || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailVal)) {
+        alert("Enter a valid Gmail/email address first.");
+        return;
+      }
+      rememberGmail(emailVal, nameVal);
+    });
+    document.getElementById("savedGmailsChips")?.addEventListener("click", (e) => {
+      const delBtn = e.target.closest(".saved-gmail-chip-del");
+      if (delBtn) {
+        e.stopPropagation();
+        removeSavedGmail(delBtn.dataset.delEmail);
+        return;
+      }
+      const chip = e.target.closest(".saved-gmail-chip");
+      if (chip) {
+        const emailInp = document.getElementById("poSupplierEmail");
+        const nameInp = document.getElementById("poSupplierName");
+        if (emailInp) emailInp.value = chip.dataset.email || "";
+        if (nameInp && !nameInp.value.trim() && chip.dataset.label && chip.dataset.label !== "Store Sender") {
+          nameInp.value = chip.dataset.label;
+        }
+        refreshPlaceOrderPreview();
+      }
+    });
+    renderSavedGmails();
     document.getElementById("confirmPlaceOrderBtn")?.addEventListener("click", submitPlaceOrder);
     document.getElementById("poSendDirectEmailBtn")?.addEventListener("click", async (e) => {
       if (!lastSavedOrderDispatch?.toEmail) return;
@@ -1498,6 +1672,9 @@
     });
 
     document.getElementById("refreshReorderBtn")?.addEventListener("click", loadReorderData);
+    window.addEventListener("storewise:languagechange", () => {
+      renderReorderTable();
+    });
     document.getElementById("downloadCsvBtn")?.addEventListener("click", downloadPurchaseOrderCsv);
     document.getElementById("printReorderBtn")?.addEventListener("click", () => window.print());
     // Note: #importCsvButton and #importPdfBillBtn are wired once in bulk-import.js and bill-import.js

@@ -14,6 +14,8 @@ let currentLanguage = localStorage.getItem("storewise_language") || "en";
 // Pagination State
 let currentPage = 1;
 let itemsPerPage = 50;
+let recentlySavedProductId = null;
+let _toastTimer = null;
 
 // Expose globals for pos.js
 Object.defineProperty(window, "currentUser", {
@@ -140,6 +142,62 @@ const TRANSLATIONS = {
     status_in_stock: "ದಾಸ್ತಾನು ಲಭ್ಯ",
     status_low_stock: "ಕಡಿಮೆ ದಾಸ್ತಾನು",
     status_out_stock: "ಖಾಲಿಯಾಗಿದೆ"
+  },
+  hi: {
+    dashboard_title: "📦 इन्वेंटरी",
+    loading_shop: "आपकी दुकान लोड हो रही है...",
+    refresh: "रीफ्रेश",
+    dark_mode: "डार्क मोड",
+    light_mode: "लाइट मोड",
+    sign_out: "लॉग आउट",
+    stat_product_types: "उत्पाद प्रकार",
+    stat_total_stock: "कुल स्टॉक यूनिट",
+    stat_low_stock: "कम स्टॉक",
+    stat_out_stock: "स्टॉक खत्म",
+    stat_expiring_soon: "जल्द समाप्त",
+    stat_expired: "एक्सपायर्ड",
+    hint_view_all: "सभी देखें",
+    hint_in_stock: "स्टॉक में देखें",
+    hint_low_stock: "कम स्टॉक फ़िल्टर",
+    hint_out_stock: "खत्म फ़िल्टर",
+    hint_expiring: "जल्द समाप्त फ़िल्टर",
+    hint_expired: "एक्सपायर्ड फ़िल्टर",
+    heading_add_product: "नया उत्पाद जोड़ें",
+    heading_edit_product: "उत्पाद संपादित करें: ",
+    label_product_name: "उत्पाद का नाम *",
+    label_category: "श्रेणी *",
+    opt_select_category: "श्रेणी चुनें",
+    label_brand: "ब्रांड",
+    label_unit: "इकाई (Unit) *",
+    opt_select_unit: "इकाई चुनें",
+    label_quantity: "मात्रा *",
+    label_threshold: "न्यूनतम स्टॉक सीमा *",
+    label_purchase_price: "खरीद मूल्य (₹) *",
+    label_selling_price: "बिक्री मूल्य (₹) *",
+    label_sku: "उत्पाद कोड / SKU",
+    label_expiry_date: "एक्सपायरी तिथि",
+    btn_save_product: "उत्पाद सहेजें",
+    btn_update_product: "उत्पाद अपडेट करें",
+    btn_cancel_edit: "रद्द करें",
+    hint_batch_support: "इस संस्करण में प्रत्येक उत्पाद की एक एक्सपायरी तिथि होती है।",
+    heading_products: "सभी उत्पाद",
+    btn_import_csv: "CSV आयात",
+    btn_export_csv: "CSV निर्यात",
+    btn_show_all: "सभी दिखाएं",
+    label_search_products: "उत्पाद खोजें",
+    th_product: "उत्पाद",
+    th_category: "श्रेणी",
+    th_stock: "स्टॉक",
+    th_threshold: "सीमा",
+    th_selling_price: "बिक्री मूल्य",
+    th_expiry_date: "एक्सपायरी",
+    th_stock_status: "स्टॉक स्थिति",
+    th_expiry_alert: "एक्सपायरी अलर्ट",
+    th_actions: "कार्य",
+    filter_expiring: "जल्द समाप्त फ़िल्टर",
+    status_in_stock: "स्टॉक में",
+    status_low_stock: "कम स्टॉक",
+    status_out_stock: "स्टॉक खत्म"
   }
 };
 
@@ -173,11 +231,83 @@ function applyTranslations() {
   }
 }
 
-function showMessage(text, type = "") {
+function showToast(text, type = "") {
+  if (!text) return;
+  let toast = document.getElementById("swToast");
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.id = "swToast";
+    toast.className = "sw-toast";
+    toast.setAttribute("role", "status");
+    toast.setAttribute("aria-live", "polite");
+    document.body.appendChild(toast);
+  }
+  toast.textContent = text;
+  toast.className = "sw-toast " + type + " show";
+  if (_toastTimer) clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(() => {
+    toast.classList.remove("show");
+  }, type === "error" ? 6000 : 4000);
+}
+
+function showMessage(text, type = "", options = {}) {
   const element = document.getElementById("message");
-  if (!element) return;
-  element.textContent = text;
-  element.className = "message " + type;
+  if (element) {
+    element.textContent = text;
+    element.className = "message " + type;
+  }
+  if (options.inline) {
+    const formMsg = document.getElementById("formMessage");
+    if (formMsg) {
+      formMsg.textContent = text;
+      formMsg.className = "form-inline-message " + type;
+    }
+  }
+  if (options.toast || type === "error" || (type === "success" && options.inline)) {
+    showToast(text, type);
+  }
+}
+
+function syncUnitLockForProductName(nameOverride) {
+  const form = document.getElementById("productForm");
+  if (!form) return;
+  const nameInput = form.elements["name"];
+  const unitSelect = form.elements["unit"];
+  const hint = document.getElementById("standardUnitHint");
+  if (!nameInput || !unitSelect) return;
+
+  const productName = typeof nameOverride === "string" ? nameOverride : nameInput.value;
+  const allowedUnits = typeof window.getAllowedUnits === "function"
+    ? window.getAllowedUnits(productName)
+    : (typeof window.getStandardUnit === "function" && window.getStandardUnit(productName)
+        ? [window.getStandardUnit(productName)]
+        : null);
+
+  Array.from(unitSelect.options).forEach((opt) => {
+    if (!opt.value) {
+      opt.disabled = Boolean(allowedUnits && allowedUnits.length);
+      return;
+    }
+    if (!allowedUnits || !allowedUnits.length) {
+      opt.disabled = false;
+    } else {
+      opt.disabled = !allowedUnits.some((u) => u.toLowerCase() === opt.value.toLowerCase());
+    }
+  });
+
+  if (allowedUnits && allowedUnits.length) {
+    const currentAllowed = allowedUnits.some((u) => u.toLowerCase() === String(unitSelect.value || "").toLowerCase());
+    if (!currentAllowed) {
+      unitSelect.value = allowedUnits[0];
+    }
+    if (hint) {
+      hint.textContent = `Allowed units for "${productName.trim()}": ${allowedUnits.join(", ")}`;
+      hint.style.display = "block";
+    }
+  } else if (hint) {
+    hint.textContent = "";
+    hint.style.display = "none";
+  }
 }
 
 function escapeHtml(value) {
@@ -352,6 +482,16 @@ function setFilter(filterName, scroll = false) {
   }
 }
 
+function locName(name) {
+  return window.StoreWiseI18n?.localizeProductName ? window.StoreWiseI18n.localizeProductName(name) : String(name ?? "");
+}
+function locCat(cat) {
+  return window.StoreWiseI18n?.localizeCategory ? window.StoreWiseI18n.localizeCategory(cat) : String(cat ?? "");
+}
+function locUnit(unit) {
+  return window.StoreWiseI18n?.localizeUnit ? window.StoreWiseI18n.localizeUnit(unit) : String(unit ?? "");
+}
+
 function getFilteredProducts() {
   const search = document.getElementById("searchInput").value.trim().toLowerCase();
 
@@ -362,7 +502,9 @@ function getFilteredProducts() {
 
     const searchable = [
       product.name,
+      locName(product.name),
       product.category,
+      locCat(product.category),
       product.brand,
       product.sku,
       product.barcode
@@ -448,15 +590,19 @@ function renderProducts() {
     const expiryAlert = getExpiryAlert(product);
     const isExpiring = expiryAlert.level === "critical" || expiryAlert.level === "warning" || expiryAlert.level === "expired";
 
+    const pendingTag = product._offlinePending
+      ? ` <span class="status low" style="font-size:10px;padding:1px 6px;">Offline</span>`
+      : "";
+
     return `
-      <tr>
+      <tr class="${product.id === recentlySavedProductId ? "row-just-saved" : ""}">
         <td>
-          <strong>${escapeHtml(product.name)}</strong>
+          <strong>${escapeHtml(locName(product.name))}</strong>${pendingTag}
           <br><small style="color:var(--muted);">${escapeHtml(product.sku ? "SKU: " + product.sku : "")}${product.barcode ? " | Barcode: " + escapeHtml(product.barcode) : ""}</small>
         </td>
-        <td>${escapeHtml(product.category)}</td>
+        <td>${escapeHtml(locCat(product.category))}</td>
         <td>${escapeHtml(product.brand || "—")}</td>
-        <td><strong>${Math.round(Number(product.quantity || 0))}</strong> <small>${escapeHtml(product.unit)}</small></td>
+        <td><strong>${Math.round(Number(product.quantity || 0))}</strong> <small>${escapeHtml(locUnit(product.unit))}</small></td>
         <td>${Math.round(Number(product.low_stock_threshold || 0))}</td>
         <td><strong>${money(product.selling_price)}</strong></td>
         <td>${escapeHtml(expiry)}</td>
@@ -476,21 +622,56 @@ function renderProducts() {
 async function loadProducts(silent = false) {
   if (!silent) showMessage("Loading products...");
 
-  const { data, error } = await client()
-    .from("products")
-    .select("*")
-    .is("archived_at", null)
-    .order("name", { ascending: true });
-
-  if (error) {
-    showMessage("Could not load products: " + error.message, "error");
-    return;
+  // Offline fallback using local backup snapshot
+  if (!navigator.onLine && window.StoreWiseBackup) {
+    const snap = window.StoreWiseBackup.loadSnapshot();
+    if (snap && Array.isArray(snap.products)) {
+      allProducts = snap.products.filter((p) => !p.archived_at);
+      renderProducts();
+      showMessage("🟠 Offline mode — showing last saved backup.", "");
+      return;
+    }
   }
 
-  allProducts = data || [];
+  // Fetch in 1000-row pages so Supabase's default 1000-row API cap never hides products
+  const pageSize = 1000;
+  let allRows = [];
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await client()
+      .from("products")
+      .select("*")
+      .is("archived_at", null)
+      .order("name", { ascending: true })
+      .range(from, from + pageSize - 1);
+
+    if (error) {
+      const snap = window.StoreWiseBackup?.loadSnapshot();
+      if (snap && Array.isArray(snap.products) && snap.products.length) {
+        allProducts = snap.products.filter((p) => !p.archived_at);
+        renderProducts();
+        showMessage("🟠 Showing offline backup (" + error.message + ")", "");
+        return;
+      }
+      showMessage("Could not load products: " + error.message, "error");
+      return;
+    }
+
+    const batch = data || [];
+    allRows = allRows.concat(batch);
+    if (batch.length < pageSize) break;
+    from += pageSize;
+  }
+
+  allProducts = allRows;
+  if (window.StoreWiseBackup) {
+    window.StoreWiseBackup.saveSnapshot({ products: allRows });
+  }
   renderProducts();
   if (!silent) showMessage("Inventory loaded.", "success");
 }
+window.loadProducts = loadProducts;
 
 function openAddProductForm() {
   const panel = document.getElementById("collapsibleForm");
@@ -533,6 +714,14 @@ function startEditProduct(productId) {
   if (form.elements["barcode"]) form.elements["barcode"].value = product.barcode || "";
   form.elements["expiry_date"].value = product.expiry_date || "";
 
+  syncUnitLockForProductName(product.name || "");
+
+  const formMsg = document.getElementById("formMessage");
+  if (formMsg) {
+    formMsg.textContent = "";
+    formMsg.className = "form-inline-message";
+  }
+
   const dict = TRANSLATIONS[currentLanguage] || TRANSLATIONS.en;
   document.getElementById("formHeading").textContent = dict.heading_edit_product + product.name;
   document.getElementById("saveProductButton").textContent = dict.btn_update_product;
@@ -548,6 +737,7 @@ function cancelEdit() {
   const form = document.getElementById("productForm");
   form.reset();
   form.elements["product_id"].value = "";
+  syncUnitLockForProductName("");
   const dict = TRANSLATIONS[currentLanguage] || TRANSLATIONS.en;
   document.getElementById("formHeading").textContent = dict.heading_add_product;
   document.getElementById("saveProductButton").textContent = dict.btn_save_product;
@@ -564,7 +754,8 @@ async function handleProductFormSubmit(event) {
   const name = String(data.get("name") || "").trim();
   const category = String(data.get("category") || "").trim();
   const brand = String(data.get("brand") || "").trim();
-  const unit = String(data.get("unit") || "").trim();
+  const unitSelect = form.elements["unit"];
+  const unit = String(data.get("unit") || (unitSelect ? unitSelect.value : "") || "").trim();
   const sku = String(data.get("sku") || "").trim();
   const barcode = String(data.get("barcode") || "").trim();
   const quantityRaw = Number(data.get("quantity"));
@@ -580,8 +771,19 @@ async function handleProductFormSubmit(event) {
     !Number.isFinite(purchasePrice) || purchasePrice < 0 ||
     !Number.isFinite(sellingPrice) || sellingPrice < 0
   ) {
-    showMessage("Check the required fields and numeric values.", "error");
+    showMessage("Check the required fields and numeric values.", "error", { inline: true, toast: true });
     return;
+  }
+
+  // Enforce standard unit per item (e.g. Rice -> kg only)
+  if (typeof window.validateProductUnit === "function") {
+    const unitCheck = window.validateProductUnit(name, unit);
+    if (!unitCheck.valid) {
+      syncUnitLockForProductName(name);
+      showMessage(unitCheck.message, "error", { inline: true, toast: true });
+      if (unitSelect) unitSelect.focus();
+      return;
+    }
   }
 
   const quantity = Math.round(quantityRaw);
@@ -597,34 +799,99 @@ async function handleProductFormSubmit(event) {
   button.disabled = true;
 
   try {
+    const nameLower = name.toLowerCase();
+    const brandLower = brand.toLowerCase();
+    const skuLower = sku.toLowerCase();
+    const barcodeLower = barcode.toLowerCase();
+
     if (editingProductId) {
       button.textContent = "Updating...";
+
+      if (skuLower) {
+        const skuConflict = allProducts.find((p) =>
+          p.id !== editingProductId && (p.sku || "").trim().toLowerCase() === skuLower
+        );
+        if (skuConflict) {
+          throw new Error(`Another product already uses SKU "${sku}" (${skuConflict.name}${skuConflict.brand ? " - " + skuConflict.brand : ""}).`);
+        }
+      }
+
+      if (barcodeLower) {
+        const barcodeConflict = allProducts.find((p) =>
+          p.id !== editingProductId && (p.barcode || "").trim().toLowerCase() === barcodeLower
+        );
+        if (barcodeConflict) {
+          throw new Error(`Another product already uses Barcode "${barcode}" (${barcodeConflict.name}).`);
+        }
+      }
+
+      const duplicateOnEdit = allProducts.find((p) =>
+        p.id !== editingProductId &&
+        (p.name || "").trim().toLowerCase() === nameLower &&
+        (p.brand || "").trim().toLowerCase() === brandLower &&
+        (p.sku || "").trim().toLowerCase() === skuLower
+      );
+      if (duplicateOnEdit) {
+        throw new Error("Another product with the same name, brand, and SKU already exists.");
+      }
 
       const oldProduct = allProducts.find((p) => p.id === editingProductId);
       const oldQuantity = oldProduct ? Number(oldProduct.quantity) : quantity;
 
-      const { error: updateError } = await client()
-        .from("products")
-        .update({
-          name,
-          category,
-          brand: brand || null,
-          unit,
-          quantity,
-          low_stock_threshold: threshold,
-          purchase_price: purchasePrice,
-          selling_price: sellingPrice,
-          sku: sku || null,
-          barcode: barcode || null,
-          expiry_date: expiryDate,
-          updated_at: new Date().toISOString()
-        })
-        .eq("id", editingProductId);
+      const updatePayload = {
+        name,
+        category,
+        brand: brand || null,
+        unit,
+        quantity,
+        low_stock_threshold: threshold,
+        purchase_price: purchasePrice,
+        selling_price: sellingPrice,
+        sku: sku || null,
+        barcode: barcode || null,
+        expiry_date: expiryDate,
+        updated_at: new Date().toISOString()
+      };
 
-      if (updateError) throw updateError;
+      const saveUpdateOffline = () => {
+        if (!window.StoreWiseBackup?.queueProductUpdate) {
+          throw new Error("Offline save module not available.");
+        }
+        window.StoreWiseBackup.queueProductUpdate(editingProductId, updatePayload);
+        const idx = allProducts.findIndex((p) => p.id === editingProductId);
+        if (idx >= 0) {
+          allProducts[idx] = { ...allProducts[idx], ...updatePayload, _offlinePending: true };
+        }
+        recentlySavedProductId = editingProductId;
+        renderProducts();
+        showMessage(`🟠 Product "${locName(name)}" updated offline! It will sync automatically when online.`, "success", { inline: true, toast: true });
+        cancelEdit();
+      };
+
+      if (!navigator.onLine || String(editingProductId).startsWith("offline_")) {
+        saveUpdateOffline();
+        return;
+      }
+
+      let updatedProduct = null;
+      const { data: updData, error: updateError } = await client()
+        .from("products")
+        .update(updatePayload)
+        .eq("id", editingProductId)
+        .select()
+        .single();
+
+      if (updateError) {
+        if (!navigator.onLine || /fetch|network/i.test(updateError.message || "")) {
+          saveUpdateOffline();
+          return;
+        }
+        throw updateError;
+      }
+      updatedProduct = updData;
 
       if (oldQuantity !== quantity) {
-        await client().from("stock_movements").insert({
+        const { error: moveError } = await client().from("stock_movements").insert({
           user_id: currentUser.id,
           product_id: editingProductId,
           movement_type: "adjustment",
@@ -633,45 +900,124 @@ async function handleProductFormSubmit(event) {
           new_quantity: quantity,
           reason: "Product details updated"
         });
+        if (moveError) console.warn("Could not record stock movement:", moveError.message);
       }
 
-      showMessage(`Product "${name}" updated successfully.`, "success");
+      if (updatedProduct) {
+        recentlySavedProductId = updatedProduct.id;
+        setTimeout(() => {
+          if (recentlySavedProductId === updatedProduct.id) {
+            recentlySavedProductId = null;
+            renderProducts();
+          }
+        }, 4000);
+      }
+
+      showMessage(`✅ Product "${locName(name)}"${brand ? " (" + brand + ")" : ""} updated successfully!`, "success", { inline: true, toast: true });
       cancelEdit();
     } else {
       button.textContent = "Saving...";
 
+      // Allow same product name if brand and SKU code are different.
+      if (skuLower) {
+        const skuExists = allProducts.find((p) => (p.sku || "").trim().toLowerCase() === skuLower);
+        if (skuExists) {
+          throw new Error(`A product with SKU "${sku}" already exists (${skuExists.name}${skuExists.brand ? " - " + skuExists.brand : ""}).`);
+        }
+      }
+
+      if (barcodeLower) {
+        const barcodeExists = allProducts.find((p) => (p.barcode || "").trim().toLowerCase() === barcodeLower);
+        if (barcodeExists) {
+          throw new Error(`A product with Barcode "${barcode}" already exists (${barcodeExists.name}).`);
+        }
+      }
+
       const duplicate = allProducts.find((product) =>
-        product.name.toLowerCase() === name.toLowerCase() &&
-        (product.sku || "").toLowerCase() === sku.toLowerCase() &&
-        (!barcode || (product.barcode || "").toLowerCase() === barcode.toLowerCase())
+        (product.name || "").trim().toLowerCase() === nameLower &&
+        (product.brand || "").trim().toLowerCase() === brandLower &&
+        (product.sku || "").trim().toLowerCase() === skuLower
       );
 
       if (duplicate) {
-        throw new Error("A similar product already exists. Use Edit or stock adjustment instead.");
+        throw new Error("A product with the same name, brand, and SKU already exists. Change the brand/SKU or use Edit instead.");
+      }
+
+      const insertPayload = {
+        user_id: currentUser.id,
+        name,
+        category,
+        brand: brand || null,
+        unit,
+        quantity,
+        low_stock_threshold: threshold,
+        purchase_price: purchasePrice,
+        selling_price: sellingPrice,
+        sku: sku || null,
+        barcode: barcode || null,
+        expiry_date: expiryDate
+      };
+
+      const finishLocalInsert = (savedProduct, isOffline) => {
+        allProducts.push(savedProduct);
+        allProducts.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+        recentlySavedProductId = savedProduct.id;
+
+        const searchInput = document.getElementById("searchInput");
+        if (currentFilter !== "all" || currentCategory !== "all" || (searchInput && searchInput.value.trim())) {
+          if (searchInput) searchInput.value = "";
+          currentCategory = "all";
+          const catSel = document.getElementById("categoryFilterSelect");
+          if (catSel) catSel.value = "all";
+          currentFilter = "all";
+        }
+
+        const filteredNow = getFilteredProducts();
+        const idx = filteredNow.findIndex((p) => p.id === savedProduct.id);
+        if (idx >= 0) currentPage = Math.floor(idx / itemsPerPage) + 1;
+
+        renderProducts();
+        setTimeout(() => {
+          if (recentlySavedProductId === savedProduct.id) {
+            recentlySavedProductId = null;
+            renderProducts();
+          }
+        }, 4500);
+
+        const metaParts = [];
+        if (brand) metaParts.push(brand);
+        if (sku) metaParts.push("SKU: " + sku);
+        const metaText = metaParts.length ? ` (${metaParts.join(", ")})` : "";
+        const msg = isOffline
+          ? `🟠 Product "${locName(name)}"${metaText} saved offline! Will sync when online.`
+          : `✅ Product "${locName(name)}"${metaText} saved successfully in ${locUnit(unit)}!`;
+        showMessage(msg, "success", { inline: true, toast: true });
+        form.reset();
+        syncUnitLockForProductName("");
+      };
+
+      if (!navigator.onLine && window.StoreWiseBackup?.queueProductCreate) {
+        const offlineProduct = window.StoreWiseBackup.queueProductCreate(insertPayload);
+        finishLocalInsert(offlineProduct, true);
+        return;
       }
 
       const { data: product, error } = await client()
         .from("products")
-        .insert({
-          user_id: currentUser.id,
-          name,
-          category,
-          brand: brand || null,
-          unit,
-          quantity,
-          low_stock_threshold: threshold,
-          purchase_price: purchasePrice,
-          selling_price: sellingPrice,
-          sku: sku || null,
-          barcode: barcode || null,
-          expiry_date: expiryDate
-        })
+        .insert(insertPayload)
         .select()
         .single();
 
-      if (error) throw error;
+      if (error) {
+        if ((!navigator.onLine || /fetch|network/i.test(error.message || "")) && window.StoreWiseBackup?.queueProductCreate) {
+          const offlineProduct = window.StoreWiseBackup.queueProductCreate(insertPayload);
+          finishLocalInsert(offlineProduct, true);
+          return;
+        }
+        throw error;
+      }
 
-      await client()
+      const { error: moveError } = await client()
         .from("stock_movements")
         .insert({
           user_id: currentUser.id,
@@ -682,14 +1028,16 @@ async function handleProductFormSubmit(event) {
           new_quantity: quantity,
           reason: "Initial stock"
         });
+      if (moveError) console.warn("Could not record initial stock movement:", moveError.message);
 
-      showMessage(`Product "${name}" saved successfully.`, "success");
-      form.reset();
+      finishLocalInsert(product, false);
     }
 
-    await loadProducts(true);
+    if (navigator.onLine) {
+      await loadProducts(true);
+    }
   } catch (error) {
-    showMessage(error.message || "Operation failed.", "error");
+    showMessage(error.message || "Operation failed.", "error", { inline: true, toast: true });
   } finally {
     button.disabled = false;
     const dict = TRANSLATIONS[currentLanguage] || TRANSLATIONS.en;
@@ -1320,11 +1668,12 @@ async function handleCsvImport(event) {
         let sellPrice = sellIdx !== -1 && Number(cols[sellIdx]) >= 0 ? Number(cols[sellIdx]) : 0;
         if (sellPrice === 0 && buyPrice > 0) sellPrice = parseFloat((buyPrice * 1.2).toFixed(2));
 
+        const stdUnit = typeof window.getStandardUnit === "function" ? window.getStandardUnit(name) : null;
         newRows.push({
           user_id: currentUser.id,
           name: name,
           category: category,
-          unit: unitIdx !== -1 && cols[unitIdx] ? cols[unitIdx] : "piece",
+          unit: stdUnit || (unitIdx !== -1 && cols[unitIdx] ? cols[unitIdx] : "piece"),
           quantity: qty,
           low_stock_threshold: threshIdx !== -1 && cols[threshIdx] ? Math.round(Number(cols[threshIdx])) : Math.max(5, Math.ceil(qty * 0.2)),
           purchase_price: buyPrice,
@@ -1569,20 +1918,27 @@ document.addEventListener("DOMContentLoaded", async () => {
     return;
   }
 
-  let { data, error } = await client().auth.getUser();
-  if (error || !data?.user) {
-    const { data: sData } = await client().auth.getSession();
-    if (sData?.session?.user) {
-      data = { user: sData.session.user };
-      error = null;
+  let user = null;
+  if (window.StoreWiseBackup && typeof window.StoreWiseBackup.resolveUser === "function") {
+    const resolved = await window.StoreWiseBackup.resolveUser(client());
+    user = resolved.user;
+  } else {
+    let { data, error } = await client().auth.getUser();
+    if (error || !data?.user) {
+      const { data: sData } = await client().auth.getSession();
+      if (sData?.session?.user) {
+        data = { user: sData.session.user };
+        error = null;
+      }
     }
+    if (!error && data?.user) user = data.user;
   }
-  if (error || !data?.user) {
+  if (!user) {
     window.location.replace("login.html");
     return;
   }
 
-  currentUser = data.user;
+  currentUser = user;
   const profileName = currentUser.user_metadata?.shop_name ||
     currentUser.user_metadata?.full_name ||
     currentUser.email;
@@ -1591,7 +1947,20 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (welcomeEl) welcomeEl.textContent = "Welcome, " + profileName;
 
   // Form listeners
-  document.getElementById("productForm")?.addEventListener("submit", handleProductFormSubmit);
+  const productForm = document.getElementById("productForm");
+  productForm?.addEventListener("submit", handleProductFormSubmit);
+  productForm?.elements["name"]?.addEventListener("input", () => syncUnitLockForProductName());
+  productForm?.elements["name"]?.addEventListener("blur", () => syncUnitLockForProductName());
+  productForm?.elements["unit"]?.addEventListener("change", () => {
+    const pName = productForm.elements["name"]?.value || "";
+    if (typeof window.validateProductUnit === "function") {
+      const check = window.validateProductUnit(pName, productForm.elements["unit"].value);
+      if (!check.valid) {
+        syncUnitLockForProductName(pName);
+        showMessage(check.message, "error", { inline: true, toast: true });
+      }
+    }
+  });
   document.getElementById("cancelEditButton")?.addEventListener("click", cancelEdit);
   document.getElementById("toggleFormBtn")?.addEventListener("click", toggleAddProductForm);
 
@@ -1616,10 +1985,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  // Language Toggle
+  // Language Toggle (legacy button + shared i18n dropdown)
   document.getElementById("langButton")?.addEventListener("click", () => {
     currentLanguage = currentLanguage === "en" ? "kn" : "en";
     localStorage.setItem("storewise_language", currentLanguage);
+    applyTranslations();
+    renderProducts();
+  });
+
+  window.addEventListener("storewise:languagechange", (e) => {
+    currentLanguage = e.detail?.lang || localStorage.getItem("storewise_language") || "en";
     applyTranslations();
     renderProducts();
   });

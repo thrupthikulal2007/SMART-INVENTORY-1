@@ -179,8 +179,13 @@ function daysBetweenDates(dateStr, todayStr) {
   return Math.round((t2 - t1) / 86400000);
 }
 
-function formatPreviewNames(items, max = 3) {
-  const names = items.slice(0, max).map((i) => i.name);
+function formatItemLabel(item, extra = "") {
+  const brand = item.brand ? ` (${item.brand})` : "";
+  return `${item.name}${brand}${extra ? ` - ${extra}` : ""}`;
+}
+
+function formatPreviewNames(items, max = 3, extraFn = null) {
+  const names = items.slice(0, max).map((i) => formatItemLabel(i, extraFn ? extraFn(i) : ""));
   if (items.length > max) {
     return `${names.join(", ")} +${items.length - max} more`;
   }
@@ -217,17 +222,35 @@ function evaluateAlerts(products, salesToday, state) {
     }
   }
 
+  expired.sort((a, b) => a.daysLeft - b.daysLeft);
+  expiringSoon.sort((a, b) => a.daysLeft - b.daysLeft);
+  lowStock.sort((a, b) => Number(a.quantity || 0) - Number(b.quantity || 0));
+
   const alerts = [];
 
   if (prefs.expired && expired.length > 0) {
     alerts.push({
       type: "expired",
       severity: "critical",
-      title: `Expired Items (${expired.length})`,
-      body: `Remove from shelf: ${formatPreviewNames(expired)}`,
+      shortLabel: "Expired",
+      title: `Expired (${expired.length})`,
+      body: formatPreviewNames(expired, 3, (p) => `${Math.abs(p.daysLeft)}d ago`),
       count: expired.length,
       signature: `expired:${expired.map((p) => p.id).sort().join(",")}`,
       url: "/inventory.html?filter=expired"
+    });
+  }
+
+  if (prefs.expiringSoon && expiringSoon.length > 0) {
+    alerts.push({
+      type: "expiring_soon",
+      severity: "urgent",
+      shortLabel: "Expiring soon",
+      title: `Expiring Soon (${expiringSoon.length})`,
+      body: formatPreviewNames(expiringSoon, 3, (p) => (p.daysLeft === 0 ? "today" : `${p.daysLeft}d left`)),
+      count: expiringSoon.length,
+      signature: `expSoon:${expiringSoon.map((p) => p.id).sort().join(",")}`,
+      url: "/inventory.html?filter=expiring_soon"
     });
   }
 
@@ -235,8 +258,9 @@ function evaluateAlerts(products, salesToday, state) {
     alerts.push({
       type: "low_stock",
       severity: "warning",
-      title: `Low Stock Alert (${lowStock.length})`,
-      body: `Time to reorder: ${formatPreviewNames(lowStock)}`,
+      shortLabel: "Low stock",
+      title: `Low Stock (${lowStock.length})`,
+      body: formatPreviewNames(lowStock, 3, (p) => `${Math.round(Number(p.quantity || 0))} ${p.unit || ""}`.trim()),
       count: lowStock.length,
       signature: `low:${lowStock.map((p) => p.id).sort().join(",")}`,
       url: "/reorder.html?filter=low_stock"
@@ -247,23 +271,12 @@ function evaluateAlerts(products, salesToday, state) {
     alerts.push({
       type: "out_of_stock",
       severity: "critical",
+      shortLabel: "Out of stock",
       title: `Out of Stock (${outOfStock.length})`,
-      body: `Urgent restock needed: ${formatPreviewNames(outOfStock)}`,
+      body: formatPreviewNames(outOfStock, 3, () => "0 left"),
       count: outOfStock.length,
       signature: `oos:${outOfStock.map((p) => p.id).sort().join(",")}`,
       url: "/reorder.html?filter=out_of_stock"
-    });
-  }
-
-  if (prefs.expiringSoon && expiringSoon.length > 0) {
-    alerts.push({
-      type: "expiring_soon",
-      severity: "urgent",
-      title: `Expiring Within ${expWindow} Days (${expiringSoon.length})`,
-      body: `Sell fast or apply clearance: ${formatPreviewNames(expiringSoon)}`,
-      count: expiringSoon.length,
-      signature: `expSoon:${expiringSoon.map((p) => p.id).sort().join(",")}`,
-      url: "/inventory.html?filter=expiring_soon"
     });
   }
 
@@ -403,11 +416,22 @@ async function runCheck({ forceNotify = false, reason = "scheduled" } = {}) {
       Authorization: `Bearer ${token}`
     };
 
-    const prodUrl = `${cfg.url}/rest/v1/products?select=id,name,category,quantity,unit,low_stock_threshold,expiry_date,selling_price,purchase_price&archived_at=is.null&limit=2000`;
-    const prodRes = await httpsJson(prodUrl, { headers });
-    if (prodRes.status < 200 || prodRes.status >= 300 || !Array.isArray(prodRes.data)) {
-      throw new Error(prodRes.data?.message || `Products fetch failed (${prodRes.status})`);
+    // Paginate in 1000-row chunks so no product is skipped
+    const pageSize = 1000;
+    let allProducts = [];
+    let offset = 0;
+    while (true) {
+      const prodUrl = `${cfg.url}/rest/v1/products?select=id,name,brand,category,quantity,unit,low_stock_threshold,expiry_date,selling_price,purchase_price&archived_at=is.null&limit=${pageSize}&offset=${offset}`;
+      const prodRes = await httpsJson(prodUrl, { headers });
+      if (prodRes.status < 200 || prodRes.status >= 300 || !Array.isArray(prodRes.data)) {
+        throw new Error(prodRes.data?.message || `Products fetch failed (${prodRes.status})`);
+      }
+      allProducts = allProducts.concat(prodRes.data);
+      if (prodRes.data.length < pageSize) break;
+      offset += pageSize;
     }
+
+    const prodRes = { data: allProducts };
 
     let salesToday = null;
     if (state.prefs.dailySummary) {
@@ -448,13 +472,19 @@ async function runCheck({ forceNotify = false, reason = "scheduled" } = {}) {
 
     const sentResults = [];
     if (toSend.length > 0) {
-      // Combine into 1-2 clean Windows notifications so we don't overwhelm Action Center
+      // Build a simple, readable Windows notification with Expired, Expiring soon, and Low stock
+      const priorityOrder = ["expired", "expiring_soon", "low_stock", "out_of_stock", "khata_due", "daily_summary"];
+      toSend.sort((a, b) => priorityOrder.indexOf(a.type) - priorityOrder.indexOf(b.type));
+
       const primary = toSend[0];
-      let title = `${state.shopName || "StoreWise"} — ${primary.title}`;
+      let title = `${state.shopName || "StoreWise"}: ${primary.title}`;
       let body = primary.body;
       if (toSend.length > 1) {
-        title = `${state.shopName || "StoreWise"} Alerts (${toSend.length} categories)`;
-        body = toSend.slice(0, 3).map((a) => `• ${a.title}: ${a.body}`).join("\n");
+        title = `${state.shopName || "StoreWise"} Stock Alert`;
+        body = toSend
+          .slice(0, 4)
+          .map((a) => `${a.shortLabel || a.title}: ${a.body}`)
+          .join("\n");
       }
 
       const notifyRes = await sendWindowsDesktopNotification(title, body);

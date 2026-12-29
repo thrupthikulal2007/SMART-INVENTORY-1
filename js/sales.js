@@ -47,15 +47,47 @@ function profitOfItem(it) {
   return Number(it.line_total || 0) - Number(it.unit_cost || 0) * Number(it.quantity || 0);
 }
 
-// ── Load sales from Supabase ─────────────────────────────────────
+// ── Load sales from Supabase (with offline backup fallback) ─────
 async function loadSales() {
   showMessage("Loading sales\u2026");
+
+  // Offline fallback using cached local snapshot
+  if (!navigator.onLine && window.StoreWiseBackup) {
+    const snap = window.StoreWiseBackup.loadSnapshot();
+    if (snap) {
+      allSales = snap.sales || [];
+      allItems = snap.sale_items || [];
+      allMovements = snap.stock_movements || [];
+      allProductsMap = new Map((snap.products || []).filter((p) => !p.archived_at).map((p) => [p.id, p]));
+      setupMonthSelector();
+      renderAll();
+      renderMonthlyReport();
+      showMessage("🟠 Offline mode — showing cached backup data.", "");
+      return;
+    }
+  }
+
   const { data: sales, error: sErr } = await client()
     .from("sales")
     .select("*")
     .order("sale_date", { ascending: false });
 
-  if (sErr) { showMessage("Could not load sales: " + sErr.message, "error"); return; }
+  if (sErr) {
+    const snap = window.StoreWiseBackup?.loadSnapshot();
+    if (snap && (snap.sales?.length || snap.products?.length)) {
+      allSales = snap.sales || [];
+      allItems = snap.sale_items || [];
+      allMovements = snap.stock_movements || [];
+      allProductsMap = new Map((snap.products || []).filter((p) => !p.archived_at).map((p) => [p.id, p]));
+      setupMonthSelector();
+      renderAll();
+      renderMonthlyReport();
+      showMessage("🟠 Showing offline backup (" + sErr.message + ")", "");
+      return;
+    }
+    showMessage("Could not load sales: " + sErr.message, "error");
+    return;
+  }
 
   const { data: items, error: iErr } = await client()
     .from("sale_items")
@@ -63,18 +95,39 @@ async function loadSales() {
 
   if (iErr) { showMessage("Could not load sale items: " + iErr.message, "error"); return; }
 
-  // Fetch products map & stock movements for monthly procurement spending calculations
+  // Fetch products (paginated past 1000 rows) & stock movements
   try {
-    const { data: prods } = await client()
-      .from("products")
-      .select("id, name, category, purchase_price");
-    allProductsMap = new Map((prods || []).map((p) => [p.id, p]));
+    let prods = [];
+    let from = 0;
+    const pageSize = 1000;
+    while (true) {
+      const { data: batch, error: pErr } = await client()
+        .from("products")
+        .select("id, name, brand, category, unit, quantity, purchase_price, selling_price, expiry_date, archived_at")
+        .is("archived_at", null)
+        .range(from, from + pageSize - 1);
+      if (pErr) break;
+      const rows = batch || [];
+      prods = prods.concat(rows);
+      if (rows.length < pageSize) break;
+      from += pageSize;
+    }
+    allProductsMap = new Map(prods.map((p) => [p.id, p]));
 
     const { data: moves } = await client()
       .from("stock_movements")
       .select("product_id, quantity_change, movement_type, created_at")
       .order("created_at", { ascending: false });
     allMovements = moves || [];
+
+    if (window.StoreWiseBackup) {
+      window.StoreWiseBackup.saveSnapshot({
+        products: prods,
+        sales: sales || [],
+        sale_items: items || [],
+        stock_movements: allMovements
+      });
+    }
   } catch (e) {
     console.warn("Could not load movements/products for monthly report:", e);
   }
@@ -367,10 +420,11 @@ function renderAll() {
     tbody.innerHTML = rows.map(({ sale, item }) => {
       const p = profitOfItem(item);
       const cost = Number(item.unit_cost || 0) * Number(item.quantity || 0);
+      const dispName = window.StoreWiseI18n?.localizeProductName ? window.StoreWiseI18n.localizeProductName(item.product_name || "\u2014") : (item.product_name || "\u2014");
       return `<tr>
         <td><strong>${escapeHtml(sale.bill_number || "\u2014")}</strong></td>
         <td>${istTimeStr(sale.sale_date || sale.created_at)}</td>
-        <td>${escapeHtml(item.product_name || "\u2014")}</td>
+        <td>${escapeHtml(dispName)}</td>
         <td>${Math.round(Number(item.quantity || 0))}</td>
         <td>${money(item.selling_price)}</td>
         <td><strong>${money(item.line_total)}</strong></td>
@@ -381,13 +435,25 @@ function renderAll() {
     }).join("");
   }
 
-  // ── Top products ──
+  // ── Top products (distinct by product_id so brands never merge!) ──
+  const completedSaleIds = new Set(completedSales.map((s) => s.id));
   const agg = {};
-  allItems.forEach(it => {
-    const sale = allSales.find(s => s.id === it.sale_id);
-    if (!sale || (sale.status && sale.status !== "completed")) return;
-    const key = it.product_name || it.product_id;
-    if (!agg[key]) agg[key] = { name: it.product_name || "Unknown", qty: 0, rev: 0, profit: 0 };
+  allItems.forEach((it) => {
+    if (!completedSaleIds.has(it.sale_id)) return;
+    const prod = allProductsMap.get(it.product_id);
+    const brand = (prod && prod.brand) || "";
+    const key = it.product_id || `${it.product_name || "Unknown"}__${brand}`;
+    if (!agg[key]) {
+      agg[key] = {
+        id: it.product_id,
+        name: it.product_name || prod?.name || "Unknown",
+        brand,
+        unit: it.unit || prod?.unit || "",
+        qty: 0,
+        rev: 0,
+        profit: 0
+      };
+    }
     agg[key].qty    += Number(it.quantity || 0);
     agg[key].rev    += Number(it.line_total || 0);
     agg[key].profit += profitOfItem(it);
@@ -396,17 +462,126 @@ function renderAll() {
   const top = Object.values(agg).sort((a, b) => b.qty - a.qty).slice(0, 10);
   const topBody = document.getElementById("topProductsBody");
   if (!top.length) {
-    topBody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:20px;color:var(--muted);">No sales yet.</td></tr>`;
+    topBody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--muted);">No sales yet.</td></tr>`;
   } else {
+    const locP = (n) => window.StoreWiseI18n?.localizeProductName ? window.StoreWiseI18n.localizeProductName(n) : n;
+    const locU = (u) => window.StoreWiseI18n?.localizeUnit ? window.StoreWiseI18n.localizeUnit(u) : u;
     topBody.innerHTML = top.map((t, i) =>
       `<tr>
         <td><strong>${i + 1}</strong></td>
-        <td>${escapeHtml(t.name)}</td>
-        <td>${Math.round(t.qty)}</td>
+        <td>${escapeHtml(locP(t.name))}</td>
+        <td>${escapeHtml(t.brand || "—")}</td>
+        <td>${Math.round(t.qty)} ${escapeHtml(locU(t.unit || ""))}</td>
         <td>${money(t.rev)}</td>
-        <td class="${t.profit >= 0 ? "accent-green" : "accent-danger"}" style="font-weight:600;">${money(t.profit)}</td>
+        <td class="${t.profit >= 0 ? "accent-green" : "accent-danger"}" style="font-weight:600;">${t.profit < 0 ? `${money(t.profit)} (Loss)` : money(t.profit)}</td>
       </tr>`
     ).join("");
+  }
+
+  // ── Low selling items & loss analysis (includes unsold products + brand + loss) ──
+  const lowBody = document.getElementById("lowSellingProductsBody");
+  if (lowBody) {
+    const todayStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    const allProductStats = [];
+    const seenIds = new Set();
+
+    allProductsMap.forEach((p) => {
+      if (p.archived_at) return;
+      seenIds.add(p.id);
+      const soldInfo = agg[p.id] || { qty: 0, rev: 0, profit: 0 };
+      const stock = Math.max(0, Math.round(Number(p.quantity || 0)));
+      const purchasePrice = Math.max(0, Number(p.purchase_price || 0));
+      const tiedUpValue = stock * purchasePrice;
+      const isExpired = Boolean(p.expiry_date && String(p.expiry_date).slice(0, 10) < todayStr && stock > 0);
+      const expiredLoss = isExpired ? tiedUpValue : 0;
+      const realizedLoss = soldInfo.profit < 0 ? Math.abs(soldInfo.profit) : 0;
+
+      allProductStats.push({
+        id: p.id,
+        name: p.name || "Unknown",
+        brand: p.brand || "",
+        unit: p.unit || "",
+        stock,
+        qty: soldInfo.qty,
+        rev: soldInfo.rev,
+        profit: soldInfo.profit,
+        realizedLoss,
+        tiedUpValue,
+        isExpired,
+        expiredLoss
+      });
+    });
+
+    // Include any deleted/archived product that was sold at a loss
+    Object.values(agg).forEach((s) => {
+      if (s.id && seenIds.has(s.id)) return;
+      allProductStats.push({
+        id: s.id,
+        name: s.name,
+        brand: s.brand || "",
+        unit: s.unit || "",
+        stock: 0,
+        qty: s.qty,
+        rev: s.rev,
+        profit: s.profit,
+        realizedLoss: s.profit < 0 ? Math.abs(s.profit) : 0,
+        tiedUpValue: 0,
+        isExpired: false,
+        expiredLoss: 0
+      });
+    });
+
+    // Show items with lowest qty sold first (and highest loss/tied-up capital first for ties)
+    const lowSelling = allProductStats
+      .filter((item) => item.qty <= 5 || item.realizedLoss > 0 || item.expiredLoss > 0)
+      .sort((a, b) => {
+        if (a.qty !== b.qty) return a.qty - b.qty;
+        return (b.realizedLoss + b.expiredLoss + b.tiedUpValue) - (a.realizedLoss + a.expiredLoss + a.tiedUpValue);
+      })
+      .slice(0, 25);
+
+    const totalRealizedLoss = allProductStats.reduce((s, it) => s + it.realizedLoss, 0);
+    const totalExpiredLoss = allProductStats.reduce((s, it) => s + it.expiredLoss, 0);
+    const totalTiedUp = lowSelling.reduce((s, it) => s + it.tiedUpValue, 0);
+
+    const countEl = document.getElementById("lowSellingCount");
+    const rLossEl = document.getElementById("lowSellingRealizedLoss");
+    const eLossEl = document.getElementById("lowSellingExpiredLoss");
+    const valEl = document.getElementById("lowSellingStockValue");
+
+    if (countEl) countEl.textContent = String(lowSelling.length);
+    if (rLossEl) rLossEl.textContent = money(totalRealizedLoss);
+    if (eLossEl) eLossEl.textContent = money(totalExpiredLoss);
+    if (valEl) valEl.textContent = money(totalTiedUp);
+
+    if (!lowSelling.length) {
+      lowBody.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:20px;color:#15803d;font-weight:600;">✅ Great! No low-selling or loss-making items found.</td></tr>`;
+    } else {
+      lowBody.innerHTML = lowSelling.map((it, i) => {
+        const profitCell = it.profit < 0
+          ? `<span class="accent-danger" style="font-weight:700;">-${money(Math.abs(it.profit))} Loss</span>`
+          : (it.qty === 0
+              ? `<span style="color:var(--muted);">No sales yet</span>`
+              : `<span class="accent-green" style="font-weight:600;">${money(it.profit)}</span>`);
+
+        const stockLossCell = it.isExpired
+          ? `<span class="accent-danger" style="font-weight:700;">${money(it.expiredLoss)} (Expired Loss)</span>`
+          : (it.tiedUpValue > 0
+              ? `<span style="color:#d97706;font-weight:600;">${money(it.tiedUpValue)} tied up</span>`
+              : `—`);
+
+        return `<tr>
+          <td><strong>${i + 1}</strong></td>
+          <td><strong>${escapeHtml(window.StoreWiseI18n?.localizeProductName ? window.StoreWiseI18n.localizeProductName(it.name) : it.name)}</strong></td>
+          <td>${escapeHtml(it.brand || "—")}</td>
+          <td>${it.stock} ${escapeHtml(window.StoreWiseI18n?.localizeUnit ? window.StoreWiseI18n.localizeUnit(it.unit) : it.unit)}</td>
+          <td><strong>${Math.round(it.qty)}</strong> ${escapeHtml(window.StoreWiseI18n?.localizeUnit ? window.StoreWiseI18n.localizeUnit(it.unit) : it.unit)}</td>
+          <td>${money(it.rev)}</td>
+          <td>${profitCell}</td>
+          <td>${stockLossCell}</td>
+        </tr>`;
+      }).join("");
+    }
   }
 }
 
@@ -700,12 +875,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     return;
   }
 
-  const { data } = await client().auth.getUser();
-  if (!data?.user) {
+  let user = null;
+  if (window.StoreWiseBackup && typeof window.StoreWiseBackup.resolveUser === "function") {
+    const resolved = await window.StoreWiseBackup.resolveUser(client());
+    user = resolved.user;
+  } else {
+    const { data } = await client().auth.getUser();
+    user = data?.user || null;
+  }
+  if (!user) {
     window.location.replace("login.html");
     return;
   }
-  currentUser = data.user;
+  currentUser = user;
   const name = currentUser.user_metadata?.shop_name ||
                currentUser.user_metadata?.full_name ||
                currentUser.email;
@@ -743,6 +925,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   setupOcrImport();
+  window.addEventListener("storewise:languagechange", () => {
+    renderAll();
+    renderMonthlyReport();
+  });
   window.loadSales = loadSales;
   await loadSales();
 });

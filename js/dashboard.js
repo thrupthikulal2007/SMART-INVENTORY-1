@@ -44,16 +44,51 @@ function getExpiryLevel(product) {
   return "safe";
 }
 
-// ── Load products ────────────────────────────────────────────────
+// ── Load products (with offline backup fallback) ─────────────────
 async function loadProducts() {
-  const { data, error } = await client()
-    .from("products")
-    .select("*")
-    .is("archived_at", null)
-    .order("name");
+  if (!navigator.onLine && window.StoreWiseBackup) {
+    const snap = window.StoreWiseBackup.loadSnapshot();
+    if (snap && Array.isArray(snap.products)) {
+      allProducts = snap.products.filter((p) => !p.archived_at);
+      renderInventoryStats();
+      showMessage("🟠 Offline mode — showing cached backup.", "");
+      return;
+    }
+  }
 
-  if (error) { showMessage("Could not load products: " + error.message, "error"); return; }
-  allProducts = data || [];
+  let rows = [];
+  let from = 0;
+  const pageSize = 1000;
+  while (true) {
+    const { data, error } = await client()
+      .from("products")
+      .select("*")
+      .is("archived_at", null)
+      .order("name")
+      .range(from, from + pageSize - 1);
+
+    if (error) {
+      const snap = window.StoreWiseBackup?.loadSnapshot();
+      if (snap && Array.isArray(snap.products) && snap.products.length) {
+        allProducts = snap.products.filter((p) => !p.archived_at);
+        renderInventoryStats();
+        showMessage("🟠 Offline backup loaded (" + error.message + ")", "");
+        return;
+      }
+      showMessage("Could not load products: " + error.message, "error");
+      return;
+    }
+
+    const batch = data || [];
+    rows = rows.concat(batch);
+    if (batch.length < pageSize) break;
+    from += pageSize;
+  }
+
+  allProducts = rows;
+  if (window.StoreWiseBackup) {
+    window.StoreWiseBackup.saveSnapshot({ products: rows });
+  }
   renderInventoryStats();
 }
 
@@ -110,8 +145,8 @@ function renderLowStockPanel() {
     const badge = qty <= 0 ? "Out of stock" : `${qty} ${esc(p.unit)} left`;
     return `<div class="low-stock-row">
       <div>
-        <strong>${esc(p.name)}</strong>
-        <small style="color:var(--muted);display:block;">${esc(p.category)}</small>
+        <strong>${esc(window.StoreWiseI18n?.localizeProductName ? window.StoreWiseI18n.localizeProductName(p.name) : p.name)}</strong>
+        <small style="color:var(--muted);display:block;">${esc(window.StoreWiseI18n?.localizeCategory ? window.StoreWiseI18n.localizeCategory(p.category) : p.category)}</small>
       </div>
       <span class="status ${cls}">${badge}</span>
     </div>`;
@@ -135,7 +170,7 @@ function renderCategoryBreakdown() {
   el.innerHTML = Object.entries(cats).map(([cat, data]) =>
     `<a class="cat-card" href="inventory.html?category=${encodeURIComponent(cat)}" title="View ${esc(cat)} items">
       <span class="cat-icon">${icons[cat] || "\uD83D\uDCE6"}</span>
-      <strong>${esc(cat)}</strong>
+      <strong>${esc(window.StoreWiseI18n?.localizeCategory ? window.StoreWiseI18n.localizeCategory(cat) : cat)}</strong>
       <span>${data.count} products</span>
       <span style="color:var(--muted);font-size:12px;">${Math.round(data.stock)} units</span>
       <small class="card-hint">View items →</small>
@@ -143,18 +178,35 @@ function renderCategoryBreakdown() {
   ).join("");
 }
 
-// ── Load today's sales ───────────────────────────────────────────
+// ── Load today's sales (with offline backup fallback) ────────────
 async function loadTodaySales() {
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  let sales = null;
 
-  const { data: sales, error } = await client()
-    .from("sales")
-    .select("*, sale_items(*)")
-    .gte("sale_date", today + "T00:00:00+05:30")
-    .order("sale_date", { ascending: false })
-    .limit(50);
+  if (!navigator.onLine && window.StoreWiseBackup) {
+    const snap = window.StoreWiseBackup.loadSnapshot();
+    if (snap && Array.isArray(snap.sales)) {
+      const itemsBySale = new Map();
+      (snap.sale_items || []).forEach((it) => {
+        if (!itemsBySale.has(it.sale_id)) itemsBySale.set(it.sale_id, []);
+        itemsBySale.get(it.sale_id).push(it);
+      });
+      sales = snap.sales
+        .filter((s) => istDateStr(s.sale_date || s.created_at) === today)
+        .map((s) => ({ ...s, sale_items: itemsBySale.get(s.id) || [] }));
+    }
+  } else {
+    const { data, error } = await client()
+      .from("sales")
+      .select("*, sale_items(*)")
+      .gte("sale_date", today + "T00:00:00+05:30")
+      .order("sale_date", { ascending: false })
+      .limit(50);
 
-  if (error) return;
+    if (!error) sales = data || [];
+  }
+
+  if (!sales) return;
 
   const completed = (sales || []).filter(s => !s.status || s.status === "completed");
   let revenue = 0, profit = 0;
@@ -274,14 +326,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     return;
   }
 
-  let { data } = await client().auth.getUser();
-  if (!data?.user) {
-    const { data: sData } = await client().auth.getSession();
-    if (sData?.session?.user) {
-      data = { user: sData.session.user };
+  let user = null;
+  if (window.StoreWiseBackup && typeof window.StoreWiseBackup.resolveUser === "function") {
+    const resolved = await window.StoreWiseBackup.resolveUser(client());
+    user = resolved.user;
+  } else {
+    let { data } = await client().auth.getUser();
+    if (!data?.user) {
+      const { data: sData } = await client().auth.getSession();
+      if (sData?.session?.user) data = { user: sData.session.user };
     }
+    user = data?.user || null;
   }
-  if (!data?.user) {
+  if (!user) {
     // Preserve any Supabase auth query/hash (e.g., confirmation errors or tokens) when forwarding to login
     const suffix = (window.location.search || "") + (window.location.hash || "");
     window.location.replace("login.html" + suffix);
@@ -295,7 +352,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     } catch {}
   }
 
-  currentUser = data.user;
+  currentUser = user;
   const name = currentUser.user_metadata?.shop_name ||
                currentUser.user_metadata?.full_name ||
                currentUser.email;
@@ -333,6 +390,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   setupStatCardNav();
+
+  window.addEventListener("storewise:languagechange", () => {
+    renderInventoryStats();
+  });
 
   // Load products first so loadMonthlyFinancials() has product costs ready
   showMessage("Loading dashboard\u2026");

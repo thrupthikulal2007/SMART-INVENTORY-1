@@ -220,16 +220,44 @@
 
   function saveKhataLedger(ledger) {
     localStorage.setItem("storewise_khata_ledger", JSON.stringify(ledger));
+    window.dispatchEvent(new CustomEvent("storewise:khatachange"));
   }
 
   function parseCustomerContact(str) {
     const raw = String(str || "").trim();
-    const phoneMatch = raw.match(/(\+?91[\-\s]?)?[6-9]\d{9}/);
-    const phone = phoneMatch ? phoneMatch[0].replace(/\D/g, "").slice(-10) : "";
-    let name = raw.replace(phoneMatch ? phoneMatch[0] : "", "").replace(/[-–,]/g, "").trim();
+    // Extract all digits typed by the user
+    const allDigits = raw.replace(/\D/g, "");
+    let normalizedDigits = allDigits;
+
+    // Strip optional Indian country/trunk prefix only when it forms a full 10-digit number
+    if (normalizedDigits.length === 12 && normalizedDigits.startsWith("91")) {
+      normalizedDigits = normalizedDigits.slice(2);
+    } else if (normalizedDigits.length === 11 && normalizedDigits.startsWith("0")) {
+      normalizedDigits = normalizedDigits.slice(1);
+    }
+
+    let phone = "";
+    let hasPhoneError = false;
+    let phoneErrorMsg = "";
+
+    if (allDigits.length > 0) {
+      if (normalizedDigits.length !== 10) {
+        hasPhoneError = true;
+        phoneErrorMsg = `⚠️ Phone number must be exactly 10 digits (you entered ${allDigits.length} digit${allDigits.length === 1 ? "" : "s"}).`;
+      } else {
+        phone = normalizedDigits;
+      }
+    }
+
+    let name = raw
+      .replace(/\+?[\d\s\-]{1,}/g, " ")
+      .replace(/[-–,]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
     if (!name && phone) name = `Customer (${phone})`;
     if (!name) name = "Customer";
-    return { name, phone, raw };
+
+    return { name, phone, raw, digitCount: allDigits.length, hasPhoneError, phoneErrorMsg };
   }
 
   // ── Open / Close Sale Modal ─────────────────────────────────
@@ -558,19 +586,29 @@
       return;
     }
 
-    // Customer contact check for Khata/Credit sale
-    if (paymentMethod === "credit") {
-      const parsed = parseCustomerContact(customerContact);
-      if (!parsed.raw) {
-        posMsg("⚠️ Please enter Customer Name / Mobile Number for Khata (Udhar) sale.", true);
-        const custInp = document.getElementById("posCustomerContact");
-        if (custInp) {
-          custInp.focus();
-          custInp.style.outline = "2px solid #dc2626";
-        }
-        return;
+    // Phone & customer contact validation
+    const parsedContact = parseCustomerContact(customerContact);
+    const custInp = document.getElementById("posCustomerContact");
+
+    if (parsedContact.hasPhoneError) {
+      posMsg(parsedContact.phoneErrorMsg, true);
+      if (custInp) {
+        custInp.focus();
+        custInp.style.outline = "2px solid #dc2626";
       }
+      return;
     }
+
+    if (paymentMethod === "credit" && !parsedContact.raw) {
+      posMsg("⚠️ Please enter Customer Name and 10-digit Mobile Number for Khata (Udhar) sale.", true);
+      if (custInp) {
+        custInp.focus();
+        custInp.style.outline = "2px solid #dc2626";
+      }
+      return;
+    }
+
+    if (custInp) custInp.style.outline = "";
 
     const btn = document.getElementById("confirmSaleBtn");
     if (btn) {
@@ -798,41 +836,51 @@
       );
     }
 
-    // Active customers with outstanding debt
+    // Only show customers who still have pending Udhar (settled customers are removed from Khata view
+    // while their settled bill_number stays stored so Sales moves the amount into Cash Collected).
     const activeDebtors = customers.filter((c) => c.due_amount > 0);
     if (totalDueEl) totalDueEl.textContent = fmt(grandTotalDue);
     if (countEl) countEl.textContent = String(activeDebtors.length);
 
-    if (!customers.length) {
-      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--muted);">No customer credit entries found. Khata sales will appear here automatically.</td></tr>`;
+    if (!activeDebtors.length) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--muted);">No pending Khata (Udhar) dues. All clear! ✅</td></tr>`;
       return;
     }
 
-    tbody.innerHTML = customers
+    const nowMs = Date.now();
+    tbody.innerHTML = activeDebtors
       .map((c) => {
-        const isSettled = c.due_amount <= 0;
         const dateStr = new Date(c.last_date).toLocaleDateString("en-IN", {
           day: "numeric",
           month: "short",
           year: "numeric"
         });
+        const oldestUnpaidMs = Math.min(
+          ...c.entries
+            .filter((en) => Number(en.due_amount || 0) > 0)
+            .map((en) => new Date(en.date).getTime())
+        );
+        const daysPending = Number.isFinite(oldestUnpaidMs)
+          ? Math.max(0, Math.floor((nowMs - oldestUnpaidMs) / 86400000))
+          : 0;
+        const isOverdue3d = daysPending >= 3;
+        const reminderBadge = isOverdue3d
+          ? `<br><span class="status expired" style="font-size:10px;padding:2px 6px;margin-top:3px;display:inline-block;">⏰ ${daysPending}d unpaid — Remind!</span>`
+          : `<br><small style="color:var(--muted);font-size:11px;">${daysPending === 0 ? "Added today" : `${daysPending}d pending`} (remind at 3d)</small>`;
+        const custKey = c.phone || c.name;
 
         return `
-          <tr class="${isSettled ? "khata-row-settled" : ""}">
+          <tr>
             <td>
-              <strong>${escHtml(c.name)}</strong>
-              ${isSettled ? ` <span class="status status-success" style="font-size:11px;padding:2px 6px;">Settled</span>` : ""}
+              <strong>${escHtml(c.name)}</strong>${reminderBadge}
             </td>
             <td>${c.phone ? `<a href="tel:${escHtml(c.phone)}" style="color:var(--blue);text-decoration:none;">📱 ${escHtml(c.phone)}</a>` : "—"}</td>
-            <td><strong style="color:${isSettled ? "#16a34a" : "#dc2626"}; font-size:15px;">${fmt(c.due_amount)}</strong></td>
+            <td><strong style="color:#dc2626; font-size:15px;">${fmt(c.due_amount)}</strong></td>
             <td><small style="color:var(--muted);">${dateStr}</small></td>
             <td>
               <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                ${
-                  !isSettled
-                    ? `<button type="button" class="small-button khata-pay-btn" data-key="${escHtml(c.phone || c.name)}" data-due="${c.due_amount}" title="Record payment">💵 Pay</button>`
-                    : ""
-                }
+                <button type="button" class="small-button khata-mark-paid-btn" data-key="${escHtml(custKey)}" data-name="${escHtml(c.name)}" data-due="${c.due_amount}" style="background:#16a34a;color:#fff;" title="Mark full amount as Paid, remove from Khata, and move to Cash">✅ Paid</button>
+                <button type="button" class="small-button khata-pay-btn" data-key="${escHtml(custKey)}" data-due="${c.due_amount}" title="Record partial payment">💵 Partial</button>
               </div>
             </td>
           </tr>
@@ -861,10 +909,39 @@
     if (!tbody) return;
 
     tbody.addEventListener("click", (e) => {
-      // 1. Record payment
+      // 1. One-click "Paid" button — settles full due, removes customer from Khata view, adds to Cash on Sales
+      const markPaidBtn = e.target.closest(".khata-mark-paid-btn");
+      if (markPaidBtn) {
+        const customerKeyLower = String(markPaidBtn.dataset.key || "").toLowerCase();
+        const customerName = markPaidBtn.dataset.name || markPaidBtn.dataset.key || "Customer";
+        const currentDue = Number(markPaidBtn.dataset.due || 0);
+
+        const ok = confirm(
+          `Mark ₹${currentDue.toFixed(2)} from "${customerName}" as PAID?\n\nThis will remove ${customerName} from Khata and add ₹${currentDue.toFixed(2)} to Cash (Collected) on the Sales page.`
+        );
+        if (!ok) return;
+
+        const ledger = getKhataLedger();
+        const paidAt = new Date().toISOString();
+        ledger.forEach((entry) => {
+          const entryKey = String(entry.customer_phone || entry.customer_name || "").toLowerCase();
+          if (entryKey === customerKeyLower && Number(entry.due_amount || 0) > 0) {
+            entry.paid_amount = Number(entry.total_amount || 0);
+            entry.due_amount = 0;
+            entry.paid_at = paidAt;
+          }
+        });
+
+        saveKhataLedger(ledger);
+        renderKhataTable(document.getElementById("khataSearchInput")?.value || "");
+        return;
+      }
+
+      // 2. Partial payment
       const payBtn = e.target.closest(".khata-pay-btn");
       if (payBtn) {
         const customerKey = payBtn.dataset.key;
+        const customerKeyLower = String(customerKey || "").toLowerCase();
         const currentDue = Number(payBtn.dataset.due || 0);
 
         const promptVal = prompt(
@@ -882,14 +959,16 @@
         // Deduct from customer's entries in ledger starting from oldest
         const ledger = getKhataLedger();
         let remainingToDeduct = paidAmt;
+        const paidAt = new Date().toISOString();
 
         for (let i = ledger.length - 1; i >= 0; i--) {
           const entry = ledger[i];
-          const entryKey = entry.customer_phone || entry.customer_name;
-          if (entryKey === customerKey && entry.due_amount > 0) {
+          const entryKey = String(entry.customer_phone || entry.customer_name || "").toLowerCase();
+          if (entryKey === customerKeyLower && entry.due_amount > 0) {
             const deduct = Math.min(entry.due_amount, remainingToDeduct);
             entry.due_amount -= deduct;
             entry.paid_amount = (Number(entry.paid_amount) || 0) + deduct;
+            entry.paid_at = paidAt;
             remainingToDeduct -= deduct;
             if (remainingToDeduct <= 0) break;
           }
@@ -958,6 +1037,22 @@
 
     // Toggle contact highlight when payment method changes
     const paySelect = document.getElementById("posPaymentMethod");
+    const contactField = document.getElementById("posCustomerContact");
+    if (contactField && !contactField.dataset.boundValidation) {
+      contactField.dataset.boundValidation = "1";
+      contactField.addEventListener("input", () => {
+        const res = parseCustomerContact(contactField.value);
+        if (res.hasPhoneError) {
+          contactField.style.outline = "2px solid #dc2626";
+          posMsg(res.phoneErrorMsg, true);
+        } else {
+          contactField.style.outline = "";
+          const msgEl = document.getElementById("posMessage");
+          if (msgEl && msgEl.textContent.includes("10 digits")) posMsg("", false);
+        }
+      });
+    }
+
     if (paySelect) {
       paySelect.addEventListener("change", () => {
         const contactInp = document.getElementById("posCustomerContact");

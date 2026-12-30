@@ -234,9 +234,30 @@ async function loadTodaySales() {
   if (!recent.length) {
     listEl.innerHTML = `<p style="color:var(--muted);font-size:14px;text-align:center;padding:16px;">No sales yet today.</p>`;
   } else {
+    let khataMap = new Map();
+    try {
+      const ledger = JSON.parse(localStorage.getItem("storewise_khata_ledger") || "[]");
+      if (Array.isArray(ledger)) {
+        ledger.forEach((e) => { if (e && e.bill_number) khataMap.set(String(e.bill_number).trim(), e); });
+      }
+    } catch {}
+
     listEl.innerHTML = recent.map(s => {
       const t = new Date(s.sale_date || s.created_at).toLocaleTimeString("en-IN", { timeZone:"Asia/Kolkata", hour:"2-digit", minute:"2-digit" });
-      const pm = (s.payment_method||"").toLowerCase();
+      const rawPm = (s.payment_method || "").toLowerCase();
+      const kEntry = s.bill_number ? khataMap.get(String(s.bill_number).trim()) : null;
+      let badgeCls = `pay-${rawPm}`;
+      let badgeLabel = s.payment_method || "";
+      if (rawPm === "credit" || kEntry) {
+        const due = kEntry ? Number(kEntry.due_amount || 0) : Number(s.total_amount || 0);
+        if (due > 0) {
+          badgeCls = "pay-credit";
+          badgeLabel = "Udhar (Pending)";
+        } else {
+          badgeCls = "pay-cash";
+          badgeLabel = "Khata (Paid)";
+        }
+      }
       return `<div class="recent-sale-row">
         <div>
           <strong>${esc(s.bill_number || "—")}</strong>
@@ -244,7 +265,7 @@ async function loadTodaySales() {
         </div>
         <div style="text-align:right;">
           <strong>${money(s.total_amount)}</strong>
-          <small style="display:block;"><span class="pay-badge pay-${pm}">${esc(s.payment_method||"")}</span></small>
+          <small style="display:block;"><span class="pay-badge ${badgeCls}">${esc(badgeLabel)}</span></small>
         </div>
       </div>`;
     }).join("");
@@ -393,6 +414,9 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   window.addEventListener("storewise:languagechange", () => {
     renderInventoryStats();
+  });
+  window.addEventListener("storewise:khatachange", () => {
+    loadTodaySales();
   });
 
   // Load products first so loadMonthlyFinancials() has product costs ready

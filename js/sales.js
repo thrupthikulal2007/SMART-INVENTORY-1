@@ -47,6 +47,59 @@ function profitOfItem(it) {
   return Number(it.line_total || 0) - Number(it.unit_cost || 0) * Number(it.quantity || 0);
 }
 
+// ── Khata (Udhar) lookup so unpaid credit sales never count as Cash ──
+function getKhataMapByBill() {
+  const map = new Map();
+  try {
+    const ledger = JSON.parse(localStorage.getItem("storewise_khata_ledger") || "[]");
+    if (Array.isArray(ledger)) {
+      ledger.forEach((entry) => {
+        if (entry && entry.bill_number) {
+          map.set(String(entry.bill_number).trim(), entry);
+        }
+      });
+    }
+  } catch {}
+  return map;
+}
+
+function getEffectivePaymentInfo(sale, khataMap) {
+  const total = Math.max(0, Number(sale.total_amount || 0));
+  const rawPm = String(sale.payment_method || "").toLowerCase();
+  const khataEntry = sale.bill_number ? khataMap.get(String(sale.bill_number).trim()) : null;
+
+  if (rawPm === "credit" || khataEntry) {
+    const due = khataEntry
+      ? Math.max(0, Math.min(total, Number(khataEntry.due_amount || 0)))
+      : total;
+    const paid = Math.max(0, total - due);
+    if (due > 0) {
+      return {
+        isCredit: true,
+        dueAmount: due,
+        paidAmount: paid,
+        badgeClass: "pay-credit",
+        label: paid > 0 ? `Udhar (₹${due.toFixed(0)} due)` : "Udhar (Pending)"
+      };
+    }
+    return {
+      isCredit: true,
+      dueAmount: 0,
+      paidAmount: total,
+      badgeClass: "pay-cash",
+      label: "Khata (Paid)"
+    };
+  }
+
+  return {
+    isCredit: false,
+    dueAmount: 0,
+    paidAmount: total,
+    badgeClass: `pay-${rawPm}`,
+    label: sale.payment_method || ""
+  };
+}
+
 // ── Load sales from Supabase (with offline backup fallback) ─────
 async function loadSales() {
   showMessage("Loading sales\u2026");
@@ -371,14 +424,23 @@ function renderAll() {
   );
 
   let dayRevenue = 0, dayProfit = 0, dayItemsTotal = 0;
-  let cashAmt = 0, upiAmt = 0, cardAmt = 0;
+  let cashAmt = 0, upiAmt = 0, cardAmt = 0, creditAmt = 0;
+  const khataMap = getKhataMapByBill();
 
   daySales.forEach(s => {
-    dayRevenue += Number(s.total_amount || 0);
-    const pm = (s.payment_method || "").toLowerCase();
-    if (pm === "cash") cashAmt += Number(s.total_amount || 0);
-    else if (pm === "upi") upiAmt += Number(s.total_amount || 0);
-    else if (pm === "card") cardAmt += Number(s.total_amount || 0);
+    const total = Number(s.total_amount || 0);
+    dayRevenue += total;
+    const payInfo = getEffectivePaymentInfo(s, khataMap);
+    if (payInfo.isCredit) {
+      creditAmt += payInfo.dueAmount;
+      // Only count money the customer has actually paid back into Cash
+      if (payInfo.paidAmount > 0) cashAmt += payInfo.paidAmount;
+    } else {
+      const pm = (s.payment_method || "").toLowerCase();
+      if (pm === "cash") cashAmt += total;
+      else if (pm === "upi") upiAmt += total;
+      else if (pm === "card") cardAmt += total;
+    }
   });
 
   daySales.forEach(s => {
@@ -406,6 +468,8 @@ function renderAll() {
   document.getElementById("cashAmt").textContent = money(cashAmt);
   document.getElementById("upiAmt").textContent  = money(upiAmt);
   document.getElementById("cardAmt").textContent = money(cardAmt);
+  const creditEl = document.getElementById("creditAmt");
+  if (creditEl) creditEl.textContent = money(creditAmt);
 
   // ── Day items table ──
   const tbody = document.getElementById("salesTableBody");
@@ -421,6 +485,7 @@ function renderAll() {
       const p = profitOfItem(item);
       const cost = Number(item.unit_cost || 0) * Number(item.quantity || 0);
       const dispName = window.StoreWiseI18n?.localizeProductName ? window.StoreWiseI18n.localizeProductName(item.product_name || "\u2014") : (item.product_name || "\u2014");
+      const payInfo = getEffectivePaymentInfo(sale, khataMap);
       return `<tr>
         <td><strong>${escapeHtml(sale.bill_number || "\u2014")}</strong></td>
         <td>${istTimeStr(sale.sale_date || sale.created_at)}</td>
@@ -430,7 +495,7 @@ function renderAll() {
         <td><strong>${money(item.line_total)}</strong></td>
         <td>${money(cost)}</td>
         <td class="${p >= 0 ? "accent-green" : "accent-danger"}" style="font-weight:600;">${money(p)}</td>
-        <td><span class="pay-badge pay-${(sale.payment_method||"").toLowerCase()}">${escapeHtml(sale.payment_method || "")}</span></td>
+        <td><span class="pay-badge ${payInfo.badgeClass}">${escapeHtml(payInfo.label)}</span></td>
       </tr>`;
     }).join("");
   }
@@ -591,8 +656,10 @@ function exportSalesCsv() {
     s => istDateStr(s.sale_date || s.created_at) === selectedDate &&
          (!s.status || s.status === "completed")
   );
+  const khataMap = getKhataMapByBill();
   const rows = [["Bill #", "Time", "Product", "Qty", "Rate", "Line Total", "Cost", "Profit", "Payment"]];
   daySales.forEach(s => {
+    const payInfo = getEffectivePaymentInfo(s, khataMap);
     itemsForSale(s.id).forEach(it => {
       const p    = profitOfItem(it);
       const cost = Number(it.unit_cost || 0) * Number(it.quantity || 0);
@@ -605,7 +672,7 @@ function exportSalesCsv() {
         Number(it.line_total || 0).toFixed(2),
         cost.toFixed(2),
         p.toFixed(2),
-        s.payment_method || ""
+        payInfo.label
       ]);
     });
   });
@@ -928,6 +995,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   window.addEventListener("storewise:languagechange", () => {
     renderAll();
     renderMonthlyReport();
+  });
+  window.addEventListener("storewise:khatachange", () => {
+    renderAll();
   });
   window.loadSales = loadSales;
   await loadSales();

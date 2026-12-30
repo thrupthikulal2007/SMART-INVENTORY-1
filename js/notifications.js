@@ -86,17 +86,51 @@
     try {
       const ledger = JSON.parse(localStorage.getItem("storewise_khata_ledger") || "[]");
       let totalDue = 0;
-      const customers = new Set();
+      const byCustomer = new Map();
+      const nowMs = Date.now();
+
       for (const entry of ledger) {
         const amt = Number(entry.due_amount || 0);
         if (amt > 0) {
           totalDue += amt;
-          customers.add((entry.customer_phone || entry.customer_name || entry.id || "").toLowerCase());
+          const key = (entry.customer_phone || entry.customer_name || entry.id || "").toLowerCase();
+          if (!byCustomer.has(key)) {
+            byCustomer.set(key, {
+              name: entry.customer_name || "Customer",
+              phone: entry.customer_phone || "",
+              due: 0,
+              oldestDate: entry.date
+            });
+          }
+          const c = byCustomer.get(key);
+          c.due += amt;
+          if (entry.date && new Date(entry.date).getTime() < new Date(c.oldestDate).getTime()) {
+            c.oldestDate = entry.date;
+          }
         }
       }
-      return { count: customers.size, totalDue: Number(totalDue.toFixed(2)) };
+
+      const overdueItems = [];
+      byCustomer.forEach((c) => {
+        const days = c.oldestDate ? Math.max(0, Math.floor((nowMs - new Date(c.oldestDate).getTime()) / 86400000)) : 0;
+        if (days >= 3) {
+          overdueItems.push({
+            name: c.name,
+            phone: c.phone,
+            due: Number(c.due.toFixed(2)),
+            days,
+            oldestDate: c.oldestDate
+          });
+        }
+      });
+
+      return {
+        count: byCustomer.size,
+        totalDue: Number(totalDue.toFixed(2)),
+        overdueItems
+      };
     } catch {
-      return { count: 0, totalDue: 0 };
+      return { count: 0, totalDue: 0, overdueItems: [] };
     }
   }
 
@@ -295,7 +329,24 @@
     }
 
     const khata = getKhataSummary();
-    if (prefs.khataDue && khata.totalDue > 0) {
+    if (prefs.khataDue && Array.isArray(khata.overdueItems) && khata.overdueItems.length > 0) {
+      const listPreview = khata.overdueItems
+        .slice(0, 3)
+        .map((c) => `${c.name}${c.phone ? ` (${c.phone})` : ""} - ₹${c.due.toFixed(0)} (${c.days}d)`)
+        .join(", ");
+      alerts.push({
+        type: "khata_overdue_3d",
+        severity: "urgent",
+        icon: "⏰",
+        title: `Khata 3-Day Payment Reminder (${khata.overdueItems.length})`,
+        body: listPreview + (khata.overdueItems.length > 3 ? ` +${khata.overdueItems.length - 3} more` : ""),
+        actionLabel: "Open Khata",
+        url: "#khata",
+        count: khata.overdueItems.length,
+        relatedProductId: null,
+        signature: `khata3d:${khata.overdueItems.map((c) => `${c.name}:${Math.round(c.due)}:${Math.floor(c.days / 3)}`).sort().join(",")}`
+      });
+    } else if (prefs.khataDue && khata.totalDue > 0) {
       alerts.push({
         type: "khata_due",
         severity: "info",

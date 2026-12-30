@@ -280,12 +280,29 @@ function evaluateAlerts(products, salesToday, state) {
     });
   }
 
-  const khata = state.khataSummary || { count: 0, totalDue: 0 };
-  if (prefs.khataDue && Number(khata.totalDue || 0) > 0) {
+  const khata = state.khataSummary || { count: 0, totalDue: 0, overdueItems: [] };
+  const overdueItems = Array.isArray(khata.overdueItems) ? khata.overdueItems : [];
+  if (prefs.khataDue && overdueItems.length > 0) {
+    const preview = overdueItems
+      .slice(0, 3)
+      .map((c) => `${c.name}${c.phone ? ` (${c.phone})` : ""} - ₹${Number(c.due || 0).toFixed(0)} (${c.days}d)`)
+      .join(", ");
+    alerts.push({
+      type: "khata_overdue_3d",
+      severity: "urgent",
+      shortLabel: "Khata 3d reminder",
+      title: `Khata 3-Day Reminder (${overdueItems.length})`,
+      body: preview + (overdueItems.length > 3 ? ` +${overdueItems.length - 3} more` : ""),
+      count: overdueItems.length,
+      signature: `khata3d:${overdueItems.map((c) => `${c.name}:${Math.round(Number(c.due || 0))}:${Math.floor(Number(c.days || 3) / 3)}`).sort().join(",")}`,
+      url: "/index.html#khata"
+    });
+  } else if (prefs.khataDue && Number(khata.totalDue || 0) > 0) {
     const dueStr = `₹${Number(khata.totalDue).toFixed(2)}`;
     alerts.push({
       type: "khata_due",
       severity: "info",
+      shortLabel: "Khata due",
       title: `Pending Khata Dues (${dueStr})`,
       body: `${khata.count || 1} customer(s) have unpaid credit balance.`,
       count: Number(khata.count || 1),
@@ -473,7 +490,7 @@ async function runCheck({ forceNotify = false, reason = "scheduled" } = {}) {
     const sentResults = [];
     if (toSend.length > 0) {
       // Build a simple, readable Windows notification with Expired, Expiring soon, and Low stock
-      const priorityOrder = ["expired", "expiring_soon", "low_stock", "out_of_stock", "khata_due", "daily_summary"];
+      const priorityOrder = ["expired", "expiring_soon", "low_stock", "out_of_stock", "khata_overdue_3d", "khata_due", "daily_summary"];
       toSend.sort((a, b) => priorityOrder.indexOf(a.type) - priorityOrder.indexOf(b.type));
 
       const primary = toSend[0];
@@ -547,7 +564,8 @@ function syncFromClient(payload = {}) {
   if (payload.khataSummary && typeof payload.khataSummary === "object") {
     state.khataSummary = {
       count: Number(payload.khataSummary.count || 0),
-      totalDue: Number(payload.khataSummary.totalDue || 0)
+      totalDue: Number(payload.khataSummary.totalDue || 0),
+      overdueItems: Array.isArray(payload.khataSummary.overdueItems) ? payload.khataSummary.overdueItems : []
     };
   }
   state.lastError = null;

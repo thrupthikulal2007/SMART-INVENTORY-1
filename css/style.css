@@ -17,8 +17,16 @@
   box-sizing: border-box;
 }
 
+html,
 body {
   margin: 0;
+  padding: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+body {
   background: #f3f6fb;
   color: #1e293b;
 }
@@ -88,8 +96,10 @@ label {
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
-  padding: 16px 5%;
+  gap: 10px 14px;
+  padding: 14px 4%;
+  width: 100%;
+  max-width: 100%;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
 }
@@ -104,11 +114,16 @@ label {
 
 .topbar .logo {
   font-size: 19px;
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 .top-actions {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+  max-width: 100%;
 }
 
 /* Feature 6: Language button */
@@ -146,9 +161,11 @@ body.dark .lang-btn {
 }
 
 .container {
+  width: 100%;
   max-width: 1400px;
   margin: auto;
   padding: 24px;
+  min-width: 0;
 }
 
 .welcome,
@@ -185,6 +202,8 @@ p {
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 20px;
+  min-width: 0;
+  max-width: 100%;
   box-shadow: 0 3px 12px rgb(15 23 42 / 4%);
 }
 
@@ -280,13 +299,36 @@ body.dark .filter-indicator {
 }
 
 .table-wrap {
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 950px;
+}
+
+.table-wrap > table {
+  min-width: 820px;
+}
+
+.modal-table,
+.pos-cart-table {
+  width: 100%;
+  min-width: 0;
+}
+
+#khataModal .modal-card {
+  max-width: 820px;
+  width: 95vw;
+}
+
+#khataTable th,
+#khataTable td {
+  white-space: normal;
+  word-break: break-word;
 }
 
 th,
@@ -1012,9 +1054,13 @@ body.dark .pos-remove-btn { background: #7f1d1d; color: #fca5a5; }
 .pay-badge.pay-cash  { background: #dcfce7; color: #16a34a; }
 .pay-badge.pay-upi   { background: #dbeafe; color: #1d4ed8; }
 .pay-badge.pay-card  { background: #fef9c3; color: #854d0e; }
+.pay-badge.pay-credit { background: #fee2e2; color: #b91c1c; }
 body.dark .pay-badge.pay-cash  { background: #14532d; color: #86efac; }
 body.dark .pay-badge.pay-upi   { background: #1e3a5f; color: #93c5fd; }
 body.dark .pay-badge.pay-card  { background: #422006; color: #fde68a; }
+body.dark .pay-badge.pay-credit { background: #7f1d1d; color: #fca5a5; }
+.pay-pill-credit { border-color: #fca5a5 !important; }
+body.dark .pay-pill-credit { border-color: #991b1b !important; }
 
 /* Import section button */
 .btn-import {
@@ -1067,7 +1113,9 @@ body.dark .pay-badge.pay-card  { background: #422006; color: #fde68a; }
 .main-nav {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  max-width: 100%;
 }
 
 .nav-link {
@@ -1275,7 +1323,7 @@ body.dark .mic-btn:hover, body.dark .barcode-btn:hover, body.dark .scan-btn:hove
 
 .quick-actions {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
   gap: 16px;
   margin-bottom: 28px;
 }
@@ -1337,7 +1385,7 @@ body.dark .mic-btn:hover, body.dark .barcode-btn:hover, body.dark .scan-btn:hove
 
 .dashboard-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
   gap: 20px;
 }
 

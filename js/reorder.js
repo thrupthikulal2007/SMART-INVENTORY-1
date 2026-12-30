@@ -1140,13 +1140,13 @@
               </span>
             </td>
             <td>
-              <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                ${!isRec && !isCanc ? `<button type="button" class="small-button po-receive-btn" data-order-num="${escHtml(o.order_number)}" style="background:#16a34a; color:#fff;" title="Add ordered quantities to inventory">✅ Mark Received</button>` : ""}
-                ${!isRec && !isCanc ? `<button type="button" class="small-button po-edit-btn" data-order-num="${escHtml(o.order_number)}" style="background:#d97706; color:#fff;" title="Edit items, quantities, or supplier details">✏️ Update</button>` : ""}
-                ${!isRec && !isCanc && o.email ? `<button type="button" class="small-button po-email-btn" data-order-num="${escHtml(o.order_number)}" style="background:#2563eb; color:#fff;" title="Send email automatically to ${escHtml(o.email)}">✉️ Email</button>` : ""}
-                ${!isRec && !isCanc ? `<button type="button" class="small-button po-cancel-btn" data-order-num="${escHtml(o.order_number)}" style="background:#dc2626; color:#fff;" title="Cancel this order">❌ Cancel</button>` : ""}
-                ${isCanc ? `<button type="button" class="small-button po-remove-btn" data-order-num="${escHtml(o.order_number)}" style="background:#64748b; color:#fff;" title="Remove cancelled order from list">🗑️ Remove</button>` : ""}
-                <button type="button" class="small-button po-copy-btn" data-order-num="${escHtml(o.order_number)}" title="Copy order details">📋 Copy</button>
+              <div style="display:flex; gap:4px; flex-wrap:nowrap; white-space:nowrap; align-items:center;">
+                ${!isRec && !isCanc ? `<button type="button" class="small-button po-receive-btn" data-order-num="${escHtml(o.order_number)}" style="background:#16a34a; color:#fff; padding:6px 8px; white-space:nowrap;" title="Add ordered quantities to inventory">✅ Received</button>` : ""}
+                ${!isRec && !isCanc ? `<button type="button" class="small-button po-edit-btn" data-order-num="${escHtml(o.order_number)}" style="background:#d97706; color:#fff; padding:6px 8px; white-space:nowrap;" title="Edit items, quantities, or supplier details">✏️ Edit</button>` : ""}
+                ${!isRec && !isCanc && o.email ? `<button type="button" class="small-button po-email-btn" data-order-num="${escHtml(o.order_number)}" style="background:#2563eb; color:#fff; padding:6px 8px; white-space:nowrap;" title="Send email automatically to ${escHtml(o.email)}">✉️ Email</button>` : ""}
+                ${!isRec && !isCanc ? `<button type="button" class="small-button po-cancel-btn" data-order-num="${escHtml(o.order_number)}" style="background:#dc2626; color:#fff; padding:6px 8px; white-space:nowrap;" title="Cancel this order">❌ Cancel</button>` : ""}
+                ${isCanc ? `<button type="button" class="small-button po-remove-btn" data-order-num="${escHtml(o.order_number)}" style="background:#64748b; color:#fff; padding:6px 8px; white-space:nowrap;" title="Remove cancelled order from list">🗑️ Remove</button>` : ""}
+                <button type="button" class="small-button po-copy-btn" data-order-num="${escHtml(o.order_number)}" style="padding:6px 8px; white-space:nowrap;" title="Copy order details">📋 Copy</button>
               </div>
             </td>
           </tr>`;

@@ -7,6 +7,7 @@
   const BACKUP_KEY = "storewise_offline_backup_v1";
   const OFFLINE_USER_KEY = "storewise_offline_user_v1";
   const OFFLINE_QUEUE_KEY = "storewise_offline_queue_v1";
+  const OFFLINE_SALES_KEY = "storewise_offline_sales_queue_v1";
   const LOCAL_KEYS_TO_INCLUDE = [
     "storewise_purchase_orders_v1",
     "storewise_received_po_ids_v1",
@@ -143,7 +144,116 @@
   }
 
   function getPendingQueueCount() {
-    return loadQueue().length;
+    return loadQueue().length + loadSalesQueue().length;
+  }
+
+  // ── Offline POS Sales Queue (allows billing offline, auto-syncs online) ──
+  function loadSalesQueue() {
+    try {
+      const q = JSON.parse(localStorage.getItem(OFFLINE_SALES_KEY) || "[]");
+      return Array.isArray(q) ? q : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveSalesQueue(q) {
+    try {
+      localStorage.setItem(OFFLINE_SALES_KEY, JSON.stringify(q));
+    } catch {}
+    updateOfflineBanner();
+    updateModalInfo();
+  }
+
+  function queueOfflineSale({ items, cartItems, paymentMethod, dbPaymentMethod, discount, taxRate, subtotal, tax, total, customerContact }) {
+    const now = new Date();
+    const ymd = now.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).replace(/-/g, "");
+    const suffix = String(Math.floor(1000 + Math.random() * 9000));
+    const billNumber = `OFF-${ymd}-${suffix}`;
+
+    const q = loadSalesQueue();
+    q.push({
+      id: "offsale_" + Date.now() + "_" + suffix,
+      billNumber,
+      items,
+      dbPaymentMethod: dbPaymentMethod || (paymentMethod === "credit" ? "cash" : paymentMethod),
+      paymentMethod,
+      discount: Number(discount || 0),
+      taxRate: Number(taxRate || 0),
+      customerContact: customerContact || "",
+      createdAt: now.toISOString()
+    });
+    saveSalesQueue(q);
+
+    // Optimistically decrement stock in local offline snapshot
+    const snap = loadSnapshot() || {};
+    const qtyByProd = new Map((cartItems || []).map((c) => [c.product_id, Number(c.quantity || 0)]));
+    const updatedProducts = (snap.products || []).map((p) => {
+      const dec = qtyByProd.get(p.id);
+      if (!dec) return p;
+      return { ...p, quantity: Math.max(0, Number(p.quantity || 0) - dec) };
+    });
+    saveSnapshot({ products: updatedProducts });
+
+    return {
+      success: true,
+      offline: true,
+      bill_number: billNumber,
+      subtotal: Number(subtotal || 0),
+      discount: Number(discount || 0),
+      tax: Number(tax || 0),
+      total: Number(total || 0)
+    };
+  }
+
+  async function syncPendingSales(sbClient) {
+    const sb = sbClient || client();
+    if (!sb || !navigator.onLine) return { synced: 0, remaining: loadSalesQueue().length };
+    const q = loadSalesQueue();
+    if (!q.length) return { synced: 0, remaining: 0 };
+
+    const remaining = [];
+    let synced = 0;
+
+    for (const s of q) {
+      try {
+        const { data, error } = await sb.rpc("storewise_checkout", {
+          p_items: s.items,
+          p_payment_method: s.dbPaymentMethod || "cash",
+          p_discount_amount: Number(s.discount || 0),
+          p_tax_rate: Number(s.taxRate || 0)
+        });
+        if (error) throw error;
+
+        // If it was a Khata/Credit sale, update the local Khata entry with the synced bill_number
+        if (s.paymentMethod === "credit" && data?.bill_number) {
+          try {
+            const ledger = JSON.parse(localStorage.getItem("storewise_khata_ledger") || "[]");
+            let changed = false;
+            ledger.forEach((k) => {
+              if (k && k.bill_number === s.billNumber) {
+                k.bill_number = data.bill_number;
+                changed = true;
+              }
+            });
+            if (changed) {
+              localStorage.setItem("storewise_khata_ledger", JSON.stringify(ledger));
+              window.dispatchEvent(new CustomEvent("storewise:khatachange"));
+            }
+          } catch {}
+        }
+        synced++;
+      } catch (err) {
+        console.warn("Offline sale sync failed:", s.billNumber, err.message);
+        remaining.push(s);
+      }
+    }
+
+    saveSalesQueue(remaining);
+    if (synced > 0) {
+      try { await backupNowFromCloud(); } catch {}
+    }
+    return { synced, remaining: remaining.length };
   }
 
   async function syncPendingQueue(sbClient) {
@@ -521,9 +631,13 @@
     window.addEventListener("online", async () => {
       updateModalInfo();
       updateOfflineBanner();
-      const res = await syncPendingQueue(client());
-      if (res.synced > 0 && typeof window.loadProducts === "function") {
+      const prodRes = await syncPendingQueue(client());
+      const saleRes = await syncPendingSales(client());
+      if (prodRes.synced > 0 && typeof window.loadProducts === "function") {
         window.loadProducts(true);
+      }
+      if (saleRes.synced > 0 && typeof window.loadSales === "function") {
+        window.loadSales();
       }
     });
     window.addEventListener("offline", () => {
@@ -531,9 +645,14 @@
       updateOfflineBanner();
     });
     if (navigator.onLine && getPendingQueueCount() > 0) {
-      syncPendingQueue(client()).then((res) => {
-        if (res.synced > 0 && typeof window.loadProducts === "function") {
+      syncPendingQueue(client()).then((prodRes) => {
+        if (prodRes.synced > 0 && typeof window.loadProducts === "function") {
           window.loadProducts(true);
+        }
+      });
+      syncPendingSales(client()).then((saleRes) => {
+        if (saleRes.synced > 0 && typeof window.loadSales === "function") {
+          window.loadSales();
         }
       });
     }
@@ -551,6 +670,8 @@
     queueProductCreate,
     queueProductUpdate,
     getPendingQueueCount,
-    syncPendingQueue
+    syncPendingQueue,
+    queueOfflineSale,
+    syncPendingSales
   };
 })(window);

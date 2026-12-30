@@ -221,6 +221,90 @@
   function saveKhataLedger(ledger) {
     localStorage.setItem("storewise_khata_ledger", JSON.stringify(ledger));
     window.dispatchEvent(new CustomEvent("storewise:khatachange"));
+    renderKhataReminderBanner();
+  }
+
+  // In-website pending Khata reminder banner (same style as Expiry Alert Banner)
+  // Shows pending customer names, phone numbers, and amounts due right inside the site.
+  function renderKhataReminderBanner() {
+    const ledger = getKhataLedger();
+    const customerMap = new Map();
+    let totalDue = 0;
+
+    ledger.forEach((entry) => {
+      const due = Number(entry.due_amount || 0);
+      if (due <= 0) return;
+      const key = String(entry.customer_phone || entry.customer_name || entry.id || "").toLowerCase();
+      if (!customerMap.has(key)) {
+        customerMap.set(key, {
+          name: entry.customer_name || "Customer",
+          phone: entry.customer_phone || "",
+          due: 0,
+          oldestDate: entry.date
+        });
+      }
+      const c = customerMap.get(key);
+      c.due += due;
+      if (entry.date && new Date(entry.date).getTime() < new Date(c.oldestDate).getTime()) {
+        c.oldestDate = entry.date;
+      }
+      totalDue += due;
+    });
+
+    const pending = Array.from(customerMap.values()).sort((a, b) => b.due - a.due);
+    let banner = document.getElementById("khataReminderBanner");
+
+    if (!pending.length) {
+      if (banner) banner.style.display = "none";
+      return;
+    }
+
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "khataReminderBanner";
+      banner.className = "alert-banner khata-reminder-banner";
+      banner.setAttribute("role", "alert");
+
+      const expiryBanner = document.getElementById("expiryAlertBanner");
+      const container = document.querySelector("main.container");
+      if (expiryBanner && expiryBanner.parentNode) {
+        expiryBanner.parentNode.insertBefore(banner, expiryBanner.nextSibling);
+      } else if (container) {
+        const welcome = container.querySelector(".welcome, .welcome-section");
+        if (welcome && welcome.nextSibling) {
+          container.insertBefore(banner, welcome.nextSibling);
+        } else {
+          container.prepend(banner);
+        }
+      } else {
+        return;
+      }
+    }
+
+    const nowMs = Date.now();
+    const listHtml = pending
+      .slice(0, 6)
+      .map((c) => {
+        const days = c.oldestDate ? Math.max(0, Math.floor((nowMs - new Date(c.oldestDate).getTime()) / 86400000)) : 0;
+        const phoneTxt = c.phone ? ` (${escHtml(c.phone)})` : "";
+        const ageTxt = days >= 3 ? ` — ${days}d unpaid!` : (days > 0 ? ` (${days}d)` : "");
+        return `<strong>${escHtml(c.name)}</strong>${phoneTxt}: <strong style="color:#b91c1c;">₹${c.due.toFixed(2)}</strong>${ageTxt}`;
+      })
+      .join(" &nbsp;•&nbsp; ");
+    const extraTxt = pending.length > 6 ? ` &nbsp;+${pending.length - 6} more` : "";
+
+    banner.innerHTML = `
+      <div class="alert-content" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span class="alert-icon">📒</span>
+        <div>
+          <strong>Pending Khata Payments (₹${totalDue.toFixed(2)}):</strong>
+          ${listHtml}${extraTxt}
+        </div>
+      </div>
+      <button type="button" id="khataBannerOpenBtn" class="alert-btn" style="white-space:nowrap;">Open Khata</button>
+    `;
+    banner.style.display = "flex";
+    banner.querySelector("#khataBannerOpenBtn")?.addEventListener("click", openKhataModal);
   }
 
   function parseCustomerContact(str) {
@@ -628,17 +712,56 @@
       // while we track the credit in the local Khata ledger.
       const dbPaymentMethod = paymentMethod === "credit" ? "cash" : paymentMethod;
 
-      const { data, error } = await window.storeWiseSupabase.rpc(
-        "storewise_checkout",
-        {
-          p_items: items,
-          p_payment_method: dbPaymentMethod,
-          p_discount_amount: disc,
-          p_tax_rate: taxRate
+      let data = null;
+      const runOfflineCheckout = () => {
+        if (!window.StoreWiseBackup?.queueOfflineSale) {
+          throw new Error("No internet connection and offline sales queue is unavailable.");
         }
-      );
+        const taxAmt = Math.round(((sub - disc) * taxRate) / 100 * 100) / 100;
+        const totAmt = Math.max(0, sub - disc + taxAmt);
+        const queued = window.StoreWiseBackup.queueOfflineSale({
+          items,
+          cartItems: cart,
+          paymentMethod,
+          dbPaymentMethod,
+          discount: disc,
+          taxRate,
+          subtotal: sub,
+          tax: taxAmt,
+          total: totAmt,
+          customerContact
+        });
+        // Update in-memory product counts immediately
+        cart.forEach((c) => {
+          const p = (window.allProducts || []).find((x) => x.id === c.product_id);
+          if (p) p.quantity = Math.max(0, Number(p.quantity || 0) - Number(c.quantity || 0));
+        });
+        return queued;
+      };
 
-      if (error) throw error;
+      if (!navigator.onLine) {
+        data = runOfflineCheckout();
+      } else {
+        const { data: rpcData, error } = await window.storeWiseSupabase.rpc(
+          "storewise_checkout",
+          {
+            p_items: items,
+            p_payment_method: dbPaymentMethod,
+            p_discount_amount: disc,
+            p_tax_rate: taxRate
+          }
+        );
+
+        if (error) {
+          if (!navigator.onLine || /fetch|network/i.test(error.message || "")) {
+            data = runOfflineCheckout();
+          } else {
+            throw error;
+          }
+        } else {
+          data = rpcData;
+        }
+      }
 
       // Record to Khata ledger if payment method is Credit
       if (paymentMethod === "credit") {
@@ -878,7 +1001,7 @@
             <td><strong style="color:#dc2626; font-size:15px;">${fmt(c.due_amount)}</strong></td>
             <td><small style="color:var(--muted);">${dateStr}</small></td>
             <td>
-              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <div style="display:flex; gap:6px; flex-wrap:nowrap; white-space:nowrap;">
                 <button type="button" class="small-button khata-mark-paid-btn" data-key="${escHtml(custKey)}" data-name="${escHtml(c.name)}" data-due="${c.due_amount}" style="background:#16a34a;color:#fff;" title="Mark full amount as Paid, remove from Khata, and move to Cash">✅ Paid</button>
                 <button type="button" class="small-button khata-pay-btn" data-key="${escHtml(custKey)}" data-due="${c.due_amount}" title="Record partial payment">💵 Partial</button>
               </div>
@@ -926,9 +1049,12 @@
         ledger.forEach((entry) => {
           const entryKey = String(entry.customer_phone || entry.customer_name || "").toLowerCase();
           if (entryKey === customerKeyLower && Number(entry.due_amount || 0) > 0) {
+            const payingNow = Number(entry.due_amount || 0);
             entry.paid_amount = Number(entry.total_amount || 0);
             entry.due_amount = 0;
             entry.paid_at = paidAt;
+            if (!Array.isArray(entry.payments)) entry.payments = [];
+            entry.payments.push({ amount: payingNow, paid_at: paidAt, method: "cash" });
           }
         });
 
@@ -969,6 +1095,8 @@
             entry.due_amount -= deduct;
             entry.paid_amount = (Number(entry.paid_amount) || 0) + deduct;
             entry.paid_at = paidAt;
+            if (!Array.isArray(entry.payments)) entry.payments = [];
+            entry.payments.push({ amount: deduct, paid_at: paidAt, method: "cash" });
             remainingToDeduct -= deduct;
             if (remainingToDeduct <= 0) break;
           }
@@ -1250,6 +1378,7 @@
     setupCartEvents();
     setupTurboKeyboardShortcuts();
     setupKhataEvents();
+    renderKhataReminderBanner();
     setupPosVoice();
   });
 })();

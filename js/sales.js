@@ -424,8 +424,9 @@ function renderAll() {
   );
 
   let dayRevenue = 0, dayProfit = 0, dayItemsTotal = 0;
-  let cashAmt = 0, upiAmt = 0, cardAmt = 0, creditAmt = 0;
+  let cashAmt = 0, upiAmt = 0, cardAmt = 0, creditAmt = 0, khataCollectedToday = 0;
   const khataMap = getKhataMapByBill();
+  const countedKhataBills = new Set();
 
   daySales.forEach(s => {
     const total = Number(s.total_amount || 0);
@@ -433,8 +434,21 @@ function renderAll() {
     const payInfo = getEffectivePaymentInfo(s, khataMap);
     if (payInfo.isCredit) {
       creditAmt += payInfo.dueAmount;
-      // Only count money the customer has actually paid back into Cash
-      if (payInfo.paidAmount > 0) cashAmt += payInfo.paidAmount;
+      if (s.bill_number) countedKhataBills.add(String(s.bill_number).trim());
+      // Only count payments actually received ON selectedDate (if payments[] exists),
+      // otherwise fall back to paidAmount for legacy entries without paid_at.
+      const kEntry = s.bill_number ? khataMap.get(String(s.bill_number).trim()) : null;
+      if (kEntry && Array.isArray(kEntry.payments) && kEntry.payments.length > 0) {
+        kEntry.payments.forEach((pay) => {
+          if (pay.paid_at && istDateStr(pay.paid_at) === selectedDate) {
+            cashAmt += Number(pay.amount || 0);
+          }
+        });
+      } else if (payInfo.paidAmount > 0) {
+        if (!kEntry?.paid_at || istDateStr(kEntry.paid_at) === selectedDate) {
+          cashAmt += payInfo.paidAmount;
+        }
+      }
     } else {
       const pm = (s.payment_method || "").toLowerCase();
       if (pm === "cash") cashAmt += total;
@@ -442,6 +456,31 @@ function renderAll() {
       else if (pm === "card") cardAmt += total;
     }
   });
+
+  // Also include Khata repayments collected ON selectedDate for OLDER Udhar bills
+  khataMap.forEach((entry, billNo) => {
+    if (countedKhataBills.has(billNo)) return;
+    if (Array.isArray(entry.payments) && entry.payments.length > 0) {
+      entry.payments.forEach((pay) => {
+        if (pay.paid_at && istDateStr(pay.paid_at) === selectedDate) {
+          const amt = Number(pay.amount || 0);
+          cashAmt += amt;
+          khataCollectedToday += amt;
+        }
+      });
+    } else if (entry.paid_at && Number(entry.paid_amount || 0) > 0 && istDateStr(entry.paid_at) === selectedDate) {
+      const amt = Number(entry.paid_amount || 0);
+      cashAmt += amt;
+      khataCollectedToday += amt;
+    }
+  });
+
+  const payNoteEl = document.getElementById("payBreakdownNote");
+  if (payNoteEl) {
+    payNoteEl.textContent = khataCollectedToday > 0
+      ? `Includes ₹${khataCollectedToday.toFixed(2)} collected from previous Udhar bills on ${selectedDate}. Unpaid Khata bills are excluded from Cash.`
+      : "Unpaid Khata (Udhar) bills are excluded from Cash until the customer actually pays.";
+  }
 
   daySales.forEach(s => {
     itemsForSale(s.id).forEach(it => {

@@ -2556,3 +2556,22 @@ body.dark .sw-offline-banner {
   border-color: #b45309;
   color: #fde68a;
 }
+
+/* In-website Khata pending payment reminder banner */
+.khata-reminder-banner {
+  background: #fef2f2;
+  border: 1px solid #fca5a5;
+  color: #7f1d1d;
+  margin: 12px 0;
+}
+
+.khata-reminder-banner .alert-btn {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+body.dark .khata-reminder-banner {
+  background: #450a0a;
+  border-color: #991b1b;
+  color: #fecaca;
+}

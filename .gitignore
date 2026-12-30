@@ -9,3 +9,4 @@ Thumbs.db
 *.backup
 backups/
 .storewise-notify-state.json
+.storewise-*.json

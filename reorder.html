@@ -163,12 +163,12 @@
 
     <!-- Recent Purchase Orders Panel -->
     <section class="panel" style="margin-top:20px;">
-      <div class="section-heading" style="flex-wrap:wrap; gap:10px; align-items:center;">
-        <div>
-          <h2 style="margin:0;">📜 Placed Supplier Orders</h2>
-          <small style="color:var(--muted);">Orders sent to suppliers — click "Mark Received" when goods arrive to add quantities into inventory automatically.</small>
+      <div class="section-heading" style="flex-wrap:nowrap; gap:12px; align-items:center; justify-content:space-between;">
+        <div style="min-width:0;">
+          <h2 style="margin:0; white-space:nowrap;">📜 Placed Supplier Orders</h2>
+          <small style="color:var(--muted);">Orders sent to suppliers — click "Received" when goods arrive to add stock automatically.</small>
         </div>
-        <button id="refreshOrdersBtn" type="button" class="secondary-button" style="margin:0; font-size:13px;">↻ Refresh Orders</button>
+        <button id="refreshOrdersBtn" type="button" class="secondary-button" style="margin:0; font-size:13px; white-space:nowrap; flex-shrink:0;">↻ Refresh Orders</button>
       </div>
       <div class="table-wrap" style="margin-top:12px;">
         <table class="pos-cart-table" id="recentOrdersTable" style="width:100%; border-collapse:collapse;">

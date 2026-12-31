@@ -1014,9 +1014,15 @@
     const gmailBtn = document.getElementById("poGmailComposeBtn");
     const mailtoBtn = document.getElementById("poMailtoFallbackBtn");
 
+    const isStaticGlobalNoBackend = !emailAutoSent && /static files only|not reachable on this global host/i.test(emailErrMsg);
+
     if (directEmailBtn) {
-      directEmailBtn.style.display = "inline-flex";
-      directEmailBtn.textContent = emailAutoSent ? "✉️ Resend Email" : "✉️ Retry Direct Email";
+      if (isStaticGlobalNoBackend) {
+        directEmailBtn.style.display = "none";
+      } else {
+        directEmailBtn.style.display = "inline-flex";
+        directEmailBtn.textContent = emailAutoSent ? "✉️ Resend Email" : "✉️ Retry Direct Email";
+      }
     }
     if (gmailBtn) {
       gmailBtn.href = buildGmailComposeHref(supplierEmail, orderNumber, finalMessage);
@@ -1035,6 +1041,8 @@
         } else {
           dispatchMsg.textContent = `✅ Order ${orderNumber} ${verb} and emailed directly to ${supplierEmail} from ${senderEmailStatus.senderEmail || "your store Gmail"}! (If it doesn't appear in Inbox, check Spam / Promotions / All Mail on ${supplierEmail}.)`;
         }
+      } else if (isStaticGlobalNoBackend) {
+        dispatchMsg.textContent = `✅ Order ${orderNumber} ${verb}${savedToDb ? " to database" : ""}! Click "Open in Gmail" below to send it to ${supplierEmail}.`;
       } else {
         dispatchMsg.textContent = `✅ Order ${orderNumber} ${verb}${savedToDb ? " to database" : ""}! Direct email couldn't send yet: ${emailErrMsg}`;
       }

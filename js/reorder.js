@@ -1190,7 +1190,6 @@
               <div style="display:flex; gap:4px; flex-wrap:nowrap; white-space:nowrap; align-items:center;">
                 ${!isRec && !isCanc ? `<button type="button" class="small-button po-receive-btn" data-order-num="${escHtml(o.order_number)}" style="background:#16a34a; color:#fff; padding:6px 8px; white-space:nowrap;" title="Add ordered quantities to inventory">✅ Received</button>` : ""}
                 ${!isRec && !isCanc ? `<button type="button" class="small-button po-edit-btn" data-order-num="${escHtml(o.order_number)}" style="background:#d97706; color:#fff; padding:6px 8px; white-space:nowrap;" title="Edit items, quantities, or supplier details">✏️ Edit</button>` : ""}
-                ${!isRec && !isCanc && o.email ? `<button type="button" class="small-button po-email-btn" data-order-num="${escHtml(o.order_number)}" style="background:#2563eb; color:#fff; padding:6px 8px; white-space:nowrap;" title="Send email automatically to ${escHtml(o.email)}">✉️ Email</button>` : ""}
                 ${!isRec && !isCanc ? `<button type="button" class="small-button po-cancel-btn" data-order-num="${escHtml(o.order_number)}" style="background:#dc2626; color:#fff; padding:6px 8px; white-space:nowrap;" title="Cancel this order">❌ Cancel</button>` : ""}
                 ${isCanc ? `<button type="button" class="small-button po-remove-btn" data-order-num="${escHtml(o.order_number)}" style="background:#64748b; color:#fff; padding:6px 8px; white-space:nowrap;" title="Remove cancelled order from list">🗑️ Remove</button>` : ""}
                 <button type="button" class="small-button po-copy-btn" data-order-num="${escHtml(o.order_number)}" style="padding:6px 8px; white-space:nowrap;" title="Copy order details">📋 Copy</button>
@@ -1665,38 +1664,6 @@
       const removeBtn = e.target.closest(".po-remove-btn");
       if (removeBtn) {
         await removeOrderFromList(removeBtn.dataset.orderNum);
-        return;
-      }
-      const emailBtn = e.target.closest(".po-email-btn");
-      if (emailBtn) {
-        const order = cachedOrdersList.find((o) => o.order_number === emailBtn.dataset.orderNum);
-        if (!order || !order.email) return;
-        const msg = buildPurchaseOrderMessage(
-          (order.items || []).map((it) => ({
-            product: { name: it.name, unit: it.unit || "pcs" },
-            orderQty: it.quantity_ordered,
-            cost: it.unit_cost,
-            lineCost: it.quantity_ordered * it.unit_cost
-          })),
-          { orderNumber: order.order_number, supplierName: order.supplier_name, notes: order.note }
-        );
-        emailBtn.disabled = true;
-        emailBtn.textContent = "Sending…";
-        try {
-          await sendOrderEmailDirect({ toEmail: order.email, orderNumber: order.order_number, body: msg });
-          emailBtn.textContent = "✓ Sent!";
-          setTimeout(() => { emailBtn.textContent = "✉️ Email"; }, 2200);
-        } catch (err) {
-          const openGmail = confirm(
-            `Direct SMTP email isn't reachable right now.\n\nClick OK to open Gmail with this reorder pre-filled for ${order.email}.`
-          );
-          if (openGmail) {
-            window.open(buildGmailComposeHref(order.email, order.order_number, msg), "_blank", "noopener,noreferrer");
-          }
-          emailBtn.textContent = "✉️ Email";
-        } finally {
-          emailBtn.disabled = false;
-        }
         return;
       }
       const copyBtn = e.target.closest(".po-copy-btn");

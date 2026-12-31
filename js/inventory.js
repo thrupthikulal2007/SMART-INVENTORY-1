@@ -1944,7 +1944,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     currentUser.email;
 
   const welcomeEl = document.getElementById("welcomeText");
-  if (welcomeEl) welcomeEl.textContent = "Welcome, " + profileName;
+  if (welcomeEl) {
+    welcomeEl.removeAttribute("data-i18n");
+    welcomeEl.textContent = profileName;
+  }
 
   // Form listeners
   const productForm = document.getElementById("productForm");

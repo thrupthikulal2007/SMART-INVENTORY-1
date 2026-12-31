@@ -523,18 +523,42 @@
 
   async function fetchOrderApiJson(apiPath, options = {}) {
     const cleanPath = apiPath.startsWith("/") ? apiPath : "/" + apiPath;
-    const isLocal3000 =
-      window.location.origin === "http://localhost:3000" ||
-      window.location.origin === "http://127.0.0.1:3000";
+    const isHttp = window.location.protocol === "http:" || window.location.protocol === "https:";
+    const hostname = window.location.hostname || "";
+    const isLocalHost =
+      window.location.protocol === "file:" ||
+      hostname === "localhost" ||
+      hostname === "127.0.0.1";
 
-    const candidates = isLocal3000
-      ? [cleanPath]
-      : ["http://localhost:3000" + cleanPath, "http://127.0.0.1:3000" + cleanPath];
+    // Optional cloud email backend URL configured in js/config.js (for static global hosts like GitHub Pages/Netlify)
+    const configuredBase = String(window.ORDER_EMAIL_API_URL || "").trim().replace(/\/+$/, "");
+
+    const candidates = [];
+    if (configuredBase) {
+      candidates.push(configuredBase + cleanPath);
+    }
+    if (isHttp) {
+      // Always try same-origin first so global Node deployments (Render/Railway/VPS) work automatically
+      candidates.push(cleanPath);
+    }
+    if (isLocalHost) {
+      const localFallback = ["http://localhost:3000" + cleanPath, "http://127.0.0.1:3000" + cleanPath];
+      localFallback.forEach((u) => {
+        if (!candidates.includes(u) && window.location.origin + cleanPath !== u) {
+          candidates.push(u);
+        }
+      });
+    }
 
     let res = null;
     for (const url of candidates) {
       try {
-        res = await fetch(url, options);
+        const attempt = await fetch(url, options);
+        // On static global hosts, same-origin /api/orders/* returns 404/405 HTML; try next candidate if any
+        if ((attempt.status === 404 || attempt.status === 405) && url !== candidates[candidates.length - 1]) {
+          continue;
+        }
+        res = attempt;
         break;
       } catch {
         res = null;
@@ -542,7 +566,11 @@
     }
 
     if (!res) {
-      throw new Error("Local server on port 3000 is not running yet. Start run_storewise.bat or click 'Open Mail App' below.");
+      throw new Error(
+        isLocalHost
+          ? "Local server on port 3000 is not running yet. Start run_storewise.bat or click 'Open Mail App' below."
+          : "Email backend is not reachable on this global host yet. Host server.js on Render/Railway (or set ORDER_EMAIL_API_URL in js/config.js), or click 'Open Mail App' below."
+      );
     }
 
     const rawText = await res.text();
@@ -558,7 +586,9 @@
     if (!data) {
       if (res.status === 404 || res.status === 405 || !rawText) {
         throw new Error(
-          "An older server window is still open on port 3000. Close the old terminal window and start run_storewise.bat."
+          isLocalHost
+            ? "An older server window is still open on port 3000. Close the old terminal window and start run_storewise.bat."
+            : "This global host is serving static files only (no /api/orders backend). Deploy server.js with SMTP_USER & SMTP_PASS, or click 'Open Mail App' below."
         );
       }
       throw new Error(`Unexpected server response (${res.status}).`);

@@ -7,7 +7,8 @@ const path = require("path");
 const notifyWorker = require("./notify-worker");
 const smtpMailer = require("./smtp-mailer");
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.HOST || "0.0.0.0";
 const ROOT = __dirname;
 
 const MIME_TYPES = {
@@ -168,14 +169,15 @@ const server = http.createServer(async (req, res) => {
   });
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, HOST, () => {
   notifyWorker.start();
   console.log(`\n======================================================`);
-  console.log(`  🛒 StoreWise Local Server is running!`);
+  console.log(`  🛒 StoreWise Server is running!`);
   console.log(`  URL: http://localhost:${PORT}`);
   console.log(`  - Camera & Barcode Scanner: ENABLED (Secure Origin)`);
-  console.log(`  - Supabase Auth Redirects:  ENABLED (http://localhost:3000)`);
-  console.log(`  - Background Desktop Alerts: ENABLED (Windows Monitor)`);
+  console.log(`  - Supabase Auth Redirects:  ENABLED`);
+  console.log(`  - Direct Purchase Order Email: ENABLED`);
+  console.log(`  - Background Desktop Alerts: ENABLED`);
   console.log(`======================================================\n`);
 });
 

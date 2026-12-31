@@ -424,7 +424,7 @@ function renderAll() {
   );
 
   let dayRevenue = 0, dayProfit = 0, dayItemsTotal = 0;
-  let cashAmt = 0, upiAmt = 0, cardAmt = 0, creditAmt = 0, khataCollectedToday = 0;
+  let cashAmt = 0, upiAmt = 0, creditAmt = 0, khataCollectedToday = 0;
   const khataMap = getKhataMapByBill();
   const countedKhataBills = new Set();
 
@@ -453,7 +453,6 @@ function renderAll() {
       const pm = (s.payment_method || "").toLowerCase();
       if (pm === "cash") cashAmt += total;
       else if (pm === "upi") upiAmt += total;
-      else if (pm === "card") cardAmt += total;
     }
   });
 
@@ -506,7 +505,6 @@ function renderAll() {
   // Payment breakdown
   document.getElementById("cashAmt").textContent = money(cashAmt);
   document.getElementById("upiAmt").textContent  = money(upiAmt);
-  document.getElementById("cardAmt").textContent = money(cardAmt);
   const creditEl = document.getElementById("creditAmt");
   if (creditEl) creditEl.textContent = money(creditAmt);
 

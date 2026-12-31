@@ -607,6 +607,14 @@
     return `mailto:${encodeURIComponent(String(email || "").trim())}?subject=${subject}&body=${body}`;
   }
 
+  function buildGmailComposeHref(email, orderNumber, message) {
+    const shopName = currentUser?.user_metadata?.shop_name || "Smart Inventory Management System";
+    const to = encodeURIComponent(String(email || "").trim());
+    const su = encodeURIComponent(`Purchase Order ${orderNumber || ""} — ${shopName}`.trim());
+    const body = encodeURIComponent(message || "");
+    return `https://mail.google.com/mail/?view=cm&fs=1&to=${to}&su=${su}&body=${body}`;
+  }
+
   async function loadSenderEmailStatus() {
     const sumEl = document.getElementById("poSenderSetupSummary");
     const emailInp = document.getElementById("poCfgSenderEmail");
@@ -767,10 +775,12 @@
     const errEl = document.getElementById("poFormError");
     const dispatchBox = document.getElementById("poDispatchBox");
     const confirmBtn = document.getElementById("confirmPlaceOrderBtn");
+    const gmailBtn = document.getElementById("poGmailComposeBtn");
     const mailtoBtn = document.getElementById("poMailtoFallbackBtn");
 
     if (errEl) { errEl.style.display = "none"; errEl.textContent = ""; }
     if (dispatchBox) dispatchBox.style.display = "none";
+    if (gmailBtn) gmailBtn.style.display = "none";
     if (mailtoBtn) mailtoBtn.style.display = "none";
     if (confirmBtn) {
       confirmBtn.disabled = false;
@@ -820,10 +830,12 @@
     const errEl = document.getElementById("poFormError");
     const dispatchBox = document.getElementById("poDispatchBox");
     const confirmBtn = document.getElementById("confirmPlaceOrderBtn");
+    const gmailBtn = document.getElementById("poGmailComposeBtn");
     const mailtoBtn = document.getElementById("poMailtoFallbackBtn");
 
     if (errEl) { errEl.style.display = "none"; errEl.textContent = ""; }
     if (dispatchBox) dispatchBox.style.display = "none";
+    if (gmailBtn) gmailBtn.style.display = "none";
     if (mailtoBtn) mailtoBtn.style.display = "none";
     if (confirmBtn) {
       confirmBtn.disabled = false;
@@ -999,11 +1011,16 @@
     const dispatchBox = document.getElementById("poDispatchBox");
     const dispatchMsg = document.getElementById("poDispatchMsg");
     const directEmailBtn = document.getElementById("poSendDirectEmailBtn");
+    const gmailBtn = document.getElementById("poGmailComposeBtn");
     const mailtoBtn = document.getElementById("poMailtoFallbackBtn");
 
     if (directEmailBtn) {
       directEmailBtn.style.display = "inline-flex";
       directEmailBtn.textContent = emailAutoSent ? "✉️ Resend Email" : "✉️ Retry Direct Email";
+    }
+    if (gmailBtn) {
+      gmailBtn.href = buildGmailComposeHref(supplierEmail, orderNumber, finalMessage);
+      gmailBtn.style.display = emailAutoSent ? "none" : "inline-flex";
     }
     if (mailtoBtn) {
       mailtoBtn.href = buildMailtoHref(supplierEmail, orderNumber, finalMessage);
@@ -1670,7 +1687,12 @@
           emailBtn.textContent = "✓ Sent!";
           setTimeout(() => { emailBtn.textContent = "✉️ Email"; }, 2200);
         } catch (err) {
-          alert("Email failed: " + err.message);
+          const openGmail = confirm(
+            `Direct SMTP email isn't reachable right now.\n\nClick OK to open Gmail with this reorder pre-filled for ${order.email}.`
+          );
+          if (openGmail) {
+            window.open(buildGmailComposeHref(order.email, order.order_number, msg), "_blank", "noopener,noreferrer");
+          }
           emailBtn.textContent = "✉️ Email";
         } finally {
           emailBtn.disabled = false;

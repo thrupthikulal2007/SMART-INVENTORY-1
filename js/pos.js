@@ -683,13 +683,21 @@
       return;
     }
 
-    if (paymentMethod === "credit" && !parsedContact.raw) {
-      posMsg("⚠️ Please enter Customer Name and 10-digit Mobile Number for Khata (Udhar) sale.", true);
-      if (custInp) {
-        custInp.focus();
-        custInp.style.outline = "2px solid #dc2626";
+    if (paymentMethod === "credit") {
+      const hasRealName = Boolean(
+        parsedContact.raw
+          .replace(/\+?[\d\s\-]{1,}/g, " ")
+          .replace(/[-–,]/g, " ")
+          .trim()
+      );
+      if (!hasRealName || !parsedContact.phone) {
+        posMsg("⚠️ Both Customer Name and a 10-digit Mobile Number are required for Khata (Udhar) sale (e.g. Ramesh - 9876543210).", true);
+        if (custInp) {
+          custInp.focus();
+          custInp.style.outline = "2px solid #dc2626";
+        }
+        return;
       }
-      return;
     }
 
     if (custInp) custInp.style.outline = "";

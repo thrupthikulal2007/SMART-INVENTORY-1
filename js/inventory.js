@@ -63,7 +63,7 @@ const TRANSLATIONS = {
     label_purchase_price: "Purchase price (₹) *",
     label_selling_price: "Selling price (₹) *",
     label_sku: "Product code / SKU",
-    label_expiry_date: "Expiry date",
+    label_expiry_date: "Expiry date *",
     btn_save_product: "Save product",
     btn_update_product: "Update product",
     btn_cancel_edit: "Cancel edit",
@@ -119,7 +119,7 @@ const TRANSLATIONS = {
     label_purchase_price: "ಖರೀದಿ ಬೆಲೆ (₹) *",
     label_selling_price: "ಮಾರಾಟ ಬೆಲೆ (₹) *",
     label_sku: "ಉತ್ಪನ್ನ ಕೋಡ್ / SKU",
-    label_expiry_date: "ಮುಕ್ತಾಯ ದಿನಾಂಕ (Expiry)",
+    label_expiry_date: "ಮುಕ್ತಾಯ ದಿನಾಂಕ (Expiry) *",
     btn_save_product: "ಉತ್ಪನ್ನ ಉಳಿಸಿ",
     btn_update_product: "ಉತ್ಪನ್ನ ನವೀಕರಿಸಿ",
     btn_cancel_edit: "ರದ್ದುಮಾಡಿ",
@@ -175,7 +175,7 @@ const TRANSLATIONS = {
     label_purchase_price: "खरीद मूल्य (₹) *",
     label_selling_price: "बिक्री मूल्य (₹) *",
     label_sku: "उत्पाद कोड / SKU",
-    label_expiry_date: "एक्सपायरी तिथि",
+    label_expiry_date: "एक्सपायरी तिथि *",
     btn_save_product: "उत्पाद सहेजें",
     btn_update_product: "उत्पाद अपडेट करें",
     btn_cancel_edit: "रद्द करें",
@@ -788,6 +788,22 @@ async function handleProductFormSubmit(event) {
 
   const quantity = Math.round(quantityRaw);
   const threshold = Math.round(thresholdRaw);
+
+  if (!expiryDate) {
+    showMessage("Expiry date is required. Please select an expiry date.", "error", { inline: true, toast: true });
+    if (form.elements["expiry_date"]) form.elements["expiry_date"].focus();
+    return;
+  }
+
+  if (!editingProductId && quantity <= threshold) {
+    showMessage(
+      `Quantity (${quantity}) must be greater than the low-stock threshold (${threshold}) when adding a new product.`,
+      "error",
+      { inline: true, toast: true }
+    );
+    if (form.elements["quantity"]) form.elements["quantity"].focus();
+    return;
+  }
 
   if (purchasePrice > sellingPrice && sellingPrice >= 0) {
     const okLoss = confirm(

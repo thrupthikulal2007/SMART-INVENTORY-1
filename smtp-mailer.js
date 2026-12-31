@@ -61,7 +61,7 @@ function saveSmtpConfig({ senderEmail, appPassword, senderName }) {
   const fromName = String(senderName || "Smart Inventory Management System").trim();
 
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw new Error("Please enter a valid sender Gmail address (e.g. SmartInventory1234@gmail.com).");
+    throw new Error("Please enter a valid sender Gmail address (e.g. yourstore@gmail.com).");
   }
   if (!pass || pass.length < 8) {
     throw new Error("Please enter your 16-character Google App Password.");

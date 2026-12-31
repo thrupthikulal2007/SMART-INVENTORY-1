@@ -2,7 +2,7 @@
 //  StoreWise – Service Worker (Offline App Shell + Notifications)
 // ============================================================
 
-const CACHE_NAME = "storewise-offline-v1";
+const CACHE_NAME = "storewise-offline-v2";
 const APP_SHELL = [
   "/",
   "/index.html",

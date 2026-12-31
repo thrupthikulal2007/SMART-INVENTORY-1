@@ -292,15 +292,18 @@
 
   // ── Compute Recommended Order Quantity ──────────────────────
   function computeDefaultOrderQty(product) {
-    const qty = Number(product.quantity || 0);
-    const thr = Number(product.low_stock_threshold || 5);
+    const qty = Math.round(Number(product.quantity || 0));
+    const thr = Math.round(Number(product.low_stock_threshold || 5));
 
     if (qty <= 0) {
-      // Out of stock: suggest just enough to reach safe threshold (minimum 1 unit, never arbitrary 20 or 35!)
-      return Math.max(1, Math.ceil(thr));
+      // Out of stock: suggest threshold + 1 so after receiving, stock is strictly ABOVE threshold (In Stock)
+      return Math.max(1, thr + 1);
     }
-    // Low stock: suggest only the exact deficit to restore stock to threshold
-    return Math.max(1, Math.ceil(thr - qty));
+    if (qty <= thr) {
+      // Low stock: suggest (threshold - qty) + 1 so item leaves Low Stock after receiving
+      return Math.max(1, (thr - qty) + 1);
+    }
+    return 1;
   }
 
   // ── Summary KPI Cards ───────────────────────────────────────
@@ -1264,6 +1267,7 @@
       const prod = allProducts.find((p) => p.id === it.product_id);
       if (!prod) continue;
       selectedProductIds.delete(prod.id);
+      delete customOrderQtys[prod.id];
       const newQty = Math.round(Number(prod.quantity || 0)) + Math.round(Number(it.quantity_ordered || 0));
       const { error } = await client().rpc("adjust_stock", {
         p_product_id: prod.id,
